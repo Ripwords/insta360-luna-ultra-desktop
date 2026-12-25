@@ -13,6 +13,7 @@ import {
   MEASURED_RESOLUTIONS,
 } from "~/utils/cameraCapabilities";
 import { CAPTURE_MODES } from "~/utils/cameraModes";
+import { enumNames } from "~/utils/lunaProto";
 import { composeResolution } from "~/utils/cameraLabels";
 
 describe("supportsColorMode", () => {
@@ -147,6 +148,11 @@ describe("supportsFilter", () => {
     );
   });
 
+  it("judges a portrait frame by its long side", () => {
+    expect(supportsFilter({ resolution: "RES_2160_3840P30" })).toBe(true);
+    expect(supportsFilter({ resolution: "RES_7680_3268P24" })).toBe(false);
+  });
+
   it("stays permissive when the state is unknown or unreadable", () => {
     // Better to offer a control the camera may refuse than to hide one it has
     expect(supportsFilter({})).toBe(true);
@@ -207,6 +213,11 @@ describe("resolutionsFor", () => {
     expect(list).not.toContain("RES_3840_2160P30");
   });
 
+  it("names only resolutions the schema can encode", () => {
+    const known = new Set(enumNames("insta360.messages.VideoResolution"));
+    expect(MEASURED_RESOLUTIONS.filter((name) => !known.has(name))).toEqual([]);
+  });
+
   it("offers Timelapse 30fps only", () => {
     expect(resolutionsFor("timelapse").every((r) => r.endsWith("P30"))).toBe(true);
   });
@@ -237,9 +248,12 @@ describe("resolution pickers", () => {
   });
 
   it("offers only the aspects that frame size actually has", () => {
-    expect(aspectsFor("video", "4K")).toEqual(["16:9", "2.35:1"]);
-    expect(aspectsFor("video", "8K")).toEqual(["16:9"]);
-    expect(aspectsFor("video", "3K")).toEqual(["1:1"]);
+    expect(aspectsFor("video", "4K")).toEqual(["16:9", "2.35:1", "9:16"]);
+    expect(aspectsFor("video", "8K")).toEqual(["16:9", "2.35:1"]);
+    expect(aspectsFor("video", "3K")).toEqual(["1:1", "9:16"]);
+    expect(aspectsFor("pure", "3K")).toEqual(["9:16"]);
+    expect(aspectsFor("pure", "4K")).toEqual(["16:9", "2.35:1"]);
+    expect(aspectsFor("timelapse", "4K")).toEqual(["16:9"]);
   });
 
   it("offers only the framerates that size and aspect actually have", () => {

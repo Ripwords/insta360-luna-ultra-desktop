@@ -87,7 +87,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="relative overflow-hidden rounded-xl border border-default bg-muted">
+  <div class="relative overflow-hidden rounded-lg border border-default bg-muted">
     <CameraHeldPlaceholder v-if="loading && held" detailed class="aspect-video" />
     <USkeleton v-else-if="loading" class="aspect-video w-full" />
     <canvas v-show="!loading" ref="canvas" class="block w-full" aria-label="Watermark preview" />

@@ -23,6 +23,10 @@ const ROOTS = [
   "insta360.messages.StartCapture",
   "insta360.messages.StopCapture",
   "insta360.messages.TakePicture",
+  "insta360.messages.GetTimelapseOptions",
+  "insta360.messages.GetTimelapseOptionsResp",
+  "insta360.messages.SetTimelapseOptions",
+  "insta360.messages.StartTimelapse",
 ];
 
 /** Enums reachable only through option-type lists, not through a field. */
@@ -131,6 +135,39 @@ const ENUM_OVERRIDES = {
     8: "PHOTO_INSTA_PANO",
     100: "PHOTO_NONE",
   },
+
+  // The next three come from other projects' captures of the official app on
+  // firmware 1.1.15, not from our own probes. Unobserved values stay unnamed.
+  "insta360.messages.AfMode": {
+    1: "AF_SINGLE",
+    3: "AF_CONTINUOUS",
+    6: "AF_PRODUCT_SHOWCASE",
+  },
+  "insta360.messages.MeteringMode": {
+    0: "METERING_MATRIX",
+    1: "METERING_FACE_PRIORITY",
+  },
+  "insta360.messages.LensAccessoriesType": {
+    0: "LENS_UNKNOWN",
+    1: "LENS_STANDARD",
+    2: "LENS_BLACK_MIST",
+    3: "LENS_WIDE_ANGLE",
+    4: "LENS_ADJUSTABLE_MACRO",
+    5: "LENS_ANAMORPHIC",
+    6: "LENS_STAR_FILTER",
+    7: "LENS_ND_FILTER",
+    8: "LENS_MACRO",
+    9: "LENS_MACRO_5",
+    10: "LENS_MACRO_11P6",
+    11: "LENS_MACRO_21P5",
+    12: "LENS_MACRO_38",
+    13: "LENS_TELEPHOTO_50MM",
+    14: "LENS_WIDE_ANGLE_180",
+    15: "LENS_TELEPHOTO_85MM",
+    16: "LENS_ND16",
+    17: "LENS_ND32",
+    18: "LENS_ND64",
+  },
 };
 
 /**
@@ -168,6 +205,51 @@ const ENUM_ADDITIONS = {
     246: "RES_2688_1520P30",
     247: "RES_2688_1520P25",
     248: "RES_2688_1520P24",
+    // From here down: not measured by this project. OpenInstaCine set each one
+    // over the phone protocol on firmware 1.1.15 and read it back
+    // (docs/research in that repository).
+    448: "RES_3072_3072P48",
+    450: "RES_1728_3072P60",
+    451: "RES_1728_3072P50",
+    452: "RES_1728_3072P48",
+    453: "RES_1728_3072P30",
+    454: "RES_1728_3072P25",
+    455: "RES_1728_3072P24",
+    441: "RES_1520_2688P60",
+    442: "RES_1520_2688P50",
+    468: "RES_1520_2688P48",
+    443: "RES_1520_2688P30",
+    444: "RES_1520_2688P25",
+    445: "RES_1520_2688P24",
+    298: "RES_1080_1920P48",
+  },
+
+  // What a photo reads as on automatic, and what the UHD photo size writes.
+  "insta360.messages.ExposureOptions.Program": { 5: "PHOTO_AUTO" },
+
+  // Captured from the official app's photo size picker. The enum has no ids for
+  // these; the names are what the picker shows.
+  "insta360.messages.PhotoSize": {
+    29: "PHOTO_16_9",
+    30: "PHOTO_1_1",
+    33: "PHOTO_UHD_4_3",
+    34: "PHOTO_4_3",
+    54: "PHOTO_9_16",
+    56: "PHOTO_3_4",
+  },
+
+  // The official app reads 169 when it opens its capture screen. The number
+  // and the accessory list come from the vendor's newer protos; no payload has
+  // been recorded from a Luna yet.
+  "insta360.messages.OptionType": {
+    169: "LENS_ACCESSORIES_INFO",
+  },
+
+  // Seen in the storage notification while a card is formatted or mounted.
+  "insta360.messages.CardState": {
+    6: "STOR_CS_FORMATTING",
+    7: "STOR_CS_MOUNTING",
+    8: "STOR_CS_NOT_MOUNTED",
   },
 
   // Option type 104 carries filter intensity. Confirmed by asking for type 104
@@ -175,7 +257,13 @@ const ENUM_ADDITIONS = {
   // to match field numbers, and the `scan` sweep found that true for all 60
   // types this firmware has beyond the extraction's 54.
   "insta360.messages.PhotographyOptionType": {
-    91: "DEEP_TRACK",
+    // The extraction ends here with a sentinel; newer firmware took the number.
+    54: "TIMELAPSE_DURATION",
+    77: "PHOTO_HDR_TYPE",
+    85: "LIVE_PHOTO",
+    91: "GIMBAL_OPTIONS",
+    93: "AF_MODE",
+    94: "AF_TRIGGER_PARAMS",
     98: "PANO_ASPECT",
     104: "FILTER_INTENSITY",
   },
@@ -189,29 +277,86 @@ const ENUM_ADDITIONS = {
  * resolves field numbers by name.
  */
 const MESSAGE_ADDITIONS = {
-  // The three fields we cannot name are `unknown_*` on purpose. We know their
-  // values, not their meaning, and writing Deep Track is a read-modify-write
-  // that carries them back untouched — a confident wrong name is what made
-  // gamma_mode look like a gamma curve for months.
-  "insta360.messages.DeepTrack": {
-    1: { name: "unknown_1", type: "uint32", repeated: false },
-    2: { name: "unknown_2", type: "uint32", repeated: false },
-    3: { name: "unknown_3", type: "uint32", repeated: false },
-    // Left as a raw number on purpose. Toggling Deep Track on the camera drives
-    // this 2 <-> 5, so it tracks the feature — but writing it comes back
-    // `differs`, and the value read on connect did not match what the camera was
-    // doing. So this reports STATUS we cannot yet interpret, not a setting, and
-    // naming 2 "off" and 5 "on" would be asserting a direction we got wrong once
-    // already. An unnamed number reads as "we don't know this", which is true.
-    4: { name: "state", type: "uint32", repeated: false },
+  // Field 91 was called deep_track here until captures of the official app
+  // showed which of its own controls writes each sub-field. Toggling Deep Track
+  // moves gimbal_mode as a side effect, which is what misled the first reading.
+  // Tracking itself is commands 237, 238 and 246 (app/utils/tracking.ts).
+  "insta360.messages.GimbalOptions": {
+    1: { name: "gimbal_rc_speed", type: "uint32", repeated: false },
+    2: { name: "gimbal_follow_speed", type: "uint32", repeated: false },
+    3: { name: "gimbal_track_sensitivity", type: "uint32", repeated: false },
+    4: { name: "gimbal_mode", type: "uint32", repeated: false },
+  },
+
+  // A trigger, not a setting: writing it focuses once, reading it says nothing.
+  // x and y are the top-left corner, all four as fractions of the frame.
+  "insta360.messages.AfTriggerParams": {
+    1: { name: "trigger", type: "uint32", repeated: false },
+    2: { name: "x", type: "float", repeated: false },
+    3: { name: "y", type: "float", repeated: false },
+    4: { name: "width", type: "float", repeated: false },
+    5: { name: "height", type: "float", repeated: false },
+  },
+
+  // 2 is on, 1 is off. Only this sub-field has been seen.
+  "insta360.messages.LivePhoto": {
+    2: { name: "state", type: "uint32", repeated: false },
+  },
+
+  "insta360.messages.LensAccessoriesInfo": {
+    1: {
+      name: "lens_accessories_type",
+      type: "enum",
+      repeated: false,
+      ref: "insta360.messages.LensAccessoriesType",
+    },
+  },
+
+  "insta360.messages.Options": {
+    169: {
+      name: "lens_accessories_info",
+      type: "message",
+      repeated: false,
+      ref: "insta360.messages.LensAccessoriesInfo",
+    },
   },
 
   "insta360.messages.PhotographyOptions": {
-    91: {
-      name: "deep_track",
+    // The extraction calls 46 a bool, metering_enable. The official app writes
+    // it from a two-way picker: Matrix or Face Priority.
+    46: {
+      name: "metering_mode",
+      type: "enum",
+      repeated: false,
+      ref: "insta360.messages.MeteringMode",
+    },
+    // Seconds. Zero is no limit.
+    54: { name: "timelapse_duration", type: "uint32", repeated: false },
+    // Rides along at 1 whenever the official app writes EV for a photo
+    77: { name: "photo_hdr_type", type: "uint32", repeated: false },
+    85: {
+      name: "live_photo",
       type: "message",
       repeated: false,
-      ref: "insta360.messages.DeepTrack",
+      ref: "insta360.messages.LivePhoto",
+    },
+    91: {
+      name: "gimbal_options",
+      type: "message",
+      repeated: false,
+      ref: "insta360.messages.GimbalOptions",
+    },
+    93: {
+      name: "af_mode",
+      type: "enum",
+      repeated: false,
+      ref: "insta360.messages.AfMode",
+    },
+    94: {
+      name: "af_trigger_params",
+      type: "message",
+      repeated: false,
+      ref: "insta360.messages.AfTriggerParams",
     },
     98: {
       name: "pano_aspect",

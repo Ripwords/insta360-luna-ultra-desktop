@@ -1,5 +1,12 @@
 {
   "messages": {
+    "insta360.messages.AfTriggerParams": {
+      "1": { "name": "trigger", "type": "uint32", "repeated": false },
+      "2": { "name": "x", "type": "float", "repeated": false },
+      "3": { "name": "y", "type": "float", "repeated": false },
+      "4": { "name": "width", "type": "float", "repeated": false },
+      "5": { "name": "height", "type": "float", "repeated": false }
+    },
     "insta360.messages.BatteryStatus": {
       "1": {
         "name": "power_type",
@@ -170,12 +177,6 @@
         "repeated": false,
         "type": "enum"
       }
-    },
-    "insta360.messages.DeepTrack": {
-      "1": { "name": "unknown_1", "type": "uint32", "repeated": false },
-      "2": { "name": "unknown_2", "type": "uint32", "repeated": false },
-      "3": { "name": "unknown_3", "type": "uint32", "repeated": false },
-      "4": { "name": "state", "type": "uint32", "repeated": false }
     },
     "insta360.messages.ExposureOptions": {
       "1": {
@@ -598,6 +599,39 @@
         "type": "message"
       }
     },
+    "insta360.messages.GetTimelapseOptions": {
+      "1": {
+        "name": "mode",
+        "ref": "insta360.messages.TimelapseMode",
+        "repeated": false,
+        "type": "enum"
+      }
+    },
+    "insta360.messages.GetTimelapseOptionsResp": {
+      "1": {
+        "name": "timelapse_options",
+        "ref": "insta360.messages.TimelapseOptions",
+        "repeated": false,
+        "type": "message"
+      }
+    },
+    "insta360.messages.GimbalOptions": {
+      "1": { "name": "gimbal_rc_speed", "type": "uint32", "repeated": false },
+      "2": { "name": "gimbal_follow_speed", "type": "uint32", "repeated": false },
+      "3": { "name": "gimbal_track_sensitivity", "type": "uint32", "repeated": false },
+      "4": { "name": "gimbal_mode", "type": "uint32", "repeated": false }
+    },
+    "insta360.messages.LensAccessoriesInfo": {
+      "1": {
+        "name": "lens_accessories_type",
+        "type": "enum",
+        "repeated": false,
+        "ref": "insta360.messages.LensAccessoriesType"
+      }
+    },
+    "insta360.messages.LivePhoto": {
+      "2": { "name": "state", "type": "uint32", "repeated": false }
+    },
     "insta360.messages.Options": {
       "1": {
         "name": "video_resolution",
@@ -888,6 +922,12 @@
         "ref": "insta360.messages.WindowCropInfo",
         "repeated": false,
         "type": "message"
+      },
+      "169": {
+        "name": "lens_accessories_info",
+        "type": "message",
+        "repeated": false,
+        "ref": "insta360.messages.LensAccessoriesInfo"
       }
     },
     "insta360.messages.Options.GyroFilterConfig": {
@@ -1076,15 +1116,40 @@
       },
       "44": { "name": "burst_capture_num", "repeated": false, "type": "uint32" },
       "45": { "name": "cache_capture_num", "repeated": false, "type": "uint32" },
-      "46": { "name": "metering_enable", "repeated": false, "type": "bool" },
+      "46": {
+        "name": "metering_mode",
+        "type": "enum",
+        "repeated": false,
+        "ref": "insta360.messages.MeteringMode"
+      },
       "51": { "name": "burst_capture_time", "repeated": false, "type": "uint32" },
       "52": { "name": "cache_capture_enable", "repeated": false, "type": "bool" },
       "53": { "name": "zoom_scale", "repeated": false, "type": "double" },
-      "91": {
-        "name": "deep_track",
+      "54": { "name": "timelapse_duration", "type": "uint32", "repeated": false },
+      "77": { "name": "photo_hdr_type", "type": "uint32", "repeated": false },
+      "85": {
+        "name": "live_photo",
         "type": "message",
         "repeated": false,
-        "ref": "insta360.messages.DeepTrack"
+        "ref": "insta360.messages.LivePhoto"
+      },
+      "91": {
+        "name": "gimbal_options",
+        "type": "message",
+        "repeated": false,
+        "ref": "insta360.messages.GimbalOptions"
+      },
+      "93": {
+        "name": "af_mode",
+        "type": "enum",
+        "repeated": false,
+        "ref": "insta360.messages.AfMode"
+      },
+      "94": {
+        "name": "af_trigger_params",
+        "type": "message",
+        "repeated": false,
+        "ref": "insta360.messages.AfTriggerParams"
       },
       "98": {
         "name": "pano_aspect",
@@ -1225,12 +1290,40 @@
         "type": "enum"
       }
     },
+    "insta360.messages.SetTimelapseOptions": {
+      "1": {
+        "name": "timelapse_options",
+        "ref": "insta360.messages.TimelapseOptions",
+        "repeated": false,
+        "type": "message"
+      },
+      "2": {
+        "name": "mode",
+        "ref": "insta360.messages.TimelapseMode",
+        "repeated": false,
+        "type": "enum"
+      }
+    },
     "insta360.messages.StartCapture": {
       "1": {
         "name": "mode",
         "ref": "insta360.messages.CaptureMode",
         "repeated": false,
         "type": "enum"
+      }
+    },
+    "insta360.messages.StartTimelapse": {
+      "1": {
+        "name": "mode",
+        "ref": "insta360.messages.TimelapseMode",
+        "repeated": false,
+        "type": "enum"
+      },
+      "2": {
+        "name": "extra_metadata",
+        "ref": "insta360.messages.ExtraMetadata",
+        "repeated": false,
+        "type": "message"
       }
     },
     "insta360.messages.StopCapture": {
@@ -1292,6 +1385,17 @@
       },
       "7": { "name": "selfTimer", "repeated": false, "type": "uint32" }
     },
+    "insta360.messages.TimelapseOptions": {
+      "1": { "name": "duration", "repeated": false, "type": "uint32" },
+      "2": { "name": "lapseTime", "repeated": false, "type": "uint32" },
+      "3": {
+        "name": "output_type",
+        "ref": "insta360.messages.TimelapseOptions.OutputType",
+        "repeated": false,
+        "type": "enum"
+      },
+      "4": { "name": "accelerate_fequency", "repeated": false, "type": "uint32" }
+    },
     "insta360.messages.WindowCropInfo": {
       "1": { "name": "src_width", "repeated": false, "type": "uint32" },
       "2": { "name": "src_height", "repeated": false, "type": "uint32" },
@@ -1302,6 +1406,11 @@
     }
   },
   "enums": {
+    "insta360.messages.AfMode": {
+      "1": "AF_SINGLE",
+      "3": "AF_CONTINUOUS",
+      "6": "AF_PRODUCT_SHOWCASE"
+    },
     "insta360.messages.BatteryStatus.BatteryType": {
       "0": "THICK",
       "1": "THIN",
@@ -1393,7 +1502,10 @@
       "2": "STOR_CS_NOSPACE",
       "3": "STOR_CS_INVALID_FORMAT",
       "4": "STOR_CS_WPCARD",
-      "5": "STOR_CS_OTHER_ERROR"
+      "5": "STOR_CS_OTHER_ERROR",
+      "6": "STOR_CS_FORMATTING",
+      "7": "STOR_CS_MOUNTING",
+      "8": "STOR_CS_NOT_MOUNTED"
     },
     "insta360.messages.ChargeboxConnectedStatus.ChargeboxConnectedType": {
       "0": "disconnected",
@@ -1413,7 +1525,8 @@
       "1": "ISO_PRIORITY",
       "2": "SHUTTER_PRIORITY",
       "3": "MANUAL",
-      "4": "ADAPTIVE"
+      "4": "ADAPTIVE",
+      "5": "PHOTO_AUTO"
     },
     "insta360.messages.ExtraMetadata.AiAlgorithm": { "0": "EDITOR" },
     "insta360.messages.ExtraMetadata.AiPlatform": { "0": "CV5", "1": "CV22", "2": "H22" },
@@ -1625,6 +1738,28 @@
       "37": "FILTER_CINEMATIC",
       "38": "FILTER_FRESH"
     },
+    "insta360.messages.LensAccessoriesType": {
+      "0": "LENS_UNKNOWN",
+      "1": "LENS_STANDARD",
+      "2": "LENS_BLACK_MIST",
+      "3": "LENS_WIDE_ANGLE",
+      "4": "LENS_ADJUSTABLE_MACRO",
+      "5": "LENS_ANAMORPHIC",
+      "6": "LENS_STAR_FILTER",
+      "7": "LENS_ND_FILTER",
+      "8": "LENS_MACRO",
+      "9": "LENS_MACRO_5",
+      "10": "LENS_MACRO_11P6",
+      "11": "LENS_MACRO_21P5",
+      "12": "LENS_MACRO_38",
+      "13": "LENS_TELEPHOTO_50MM",
+      "14": "LENS_WIDE_ANGLE_180",
+      "15": "LENS_TELEPHOTO_85MM",
+      "16": "LENS_ND16",
+      "17": "LENS_ND32",
+      "18": "LENS_ND64"
+    },
+    "insta360.messages.MeteringMode": { "0": "METERING_MATRIX", "1": "METERING_FACE_PRIORITY" },
     "insta360.messages.OffsetState": { "0": "Common", "1": "SphereProtect", "2": "DivingWater" },
     "insta360.messages.OptionType": {
       "0": "OPTION_UNKNOWN",
@@ -1730,7 +1865,8 @@
       "122": "CAMERA_POSTURE_WHEN_CAPTURE_START",
       "123": "CHARGEBOX_CONNECTED_STATUS_WHEN_CAPTURE_START",
       "124": "WINDOW_CROP_INFO",
-      "125": "OPTIONS_NUM"
+      "125": "OPTIONS_NUM",
+      "169": "LENS_ACCESSORIES_INFO"
     },
     "insta360.messages.Options.AccFullScaleRange": {
       "0": "RANGE_2G",
@@ -1820,7 +1956,13 @@
       "9": "Size_2976_2976",
       "10": "Size_5984_5984",
       "11": "Size_11968_5984",
-      "12": "Size_5952_2976"
+      "12": "Size_5952_2976",
+      "29": "PHOTO_16_9",
+      "30": "PHOTO_1_1",
+      "33": "PHOTO_UHD_4_3",
+      "34": "PHOTO_4_3",
+      "54": "PHOTO_9_16",
+      "56": "PHOTO_3_4"
     },
     "insta360.messages.PhotoSubMode": {
       "0": "PHOTO_SINGLE",
@@ -1878,8 +2020,12 @@
       "51": "BURST_CAPTURE_TIME",
       "52": "CACHE_CAPTURE_ENABLE",
       "53": "ZOOM_SCALE",
-      "54": "PHOTO_GRAPHY_OPTIONS_TYPE_NUM",
-      "91": "DEEP_TRACK",
+      "54": "TIMELAPSE_DURATION",
+      "77": "PHOTO_HDR_TYPE",
+      "85": "LIVE_PHOTO",
+      "91": "GIMBAL_OPTIONS",
+      "93": "AF_MODE",
+      "94": "AF_TRIGGER_PARAMS",
       "98": "PANO_ASPECT",
       "104": "FILTER_INTENSITY"
     },
@@ -2018,6 +2164,23 @@
       "1": "AEB",
       "3": "BURST",
       "4": "AEB_NIGHT"
+    },
+    "insta360.messages.TimelapseMode": {
+      "0": "TIMELAPSE_MIXED",
+      "1": "MOBILE_TIMELAPSE_VIDEO",
+      "2": "TIMELAPSE_INTERVAL_SHOOTING",
+      "3": "STATIC_TIMELAPSE_VIDEO",
+      "4": "TIMELAPSE_INTERVAL_VIDEO",
+      "5": "TIMELAPSE_STARLAPSE_SHOOTING",
+      "6": "TIMELAPSE_QC_SINGLE_PRESS",
+      "7": "TIMELAPSE_QC_DOUBLE_PRESS",
+      "8": "TIMELAPSE_CAMERA_SINGLE_PRESS",
+      "9": "TIMELAPSE_CAMERA_DOUBLE_PRESS"
+    },
+    "insta360.messages.TimelapseOptions.OutputType": {
+      "0": "DoNotChange",
+      "1": "Video",
+      "2": "Images"
     },
     "insta360.messages.VideoResolution": {
       "0": "RES_3840_1920P30",
@@ -2259,6 +2422,7 @@
       "248": "RES_2688_1520P24",
       "258": "RES_3840_2160P48",
       "260": "RES_1920_1080P48",
+      "298": "RES_1080_1920P48",
       "331": "RES_2688_1520P48",
       "433": "RES_3840_1632P120",
       "434": "RES_3840_1632P100",
@@ -2268,8 +2432,21 @@
       "438": "RES_3840_1632P30",
       "439": "RES_3840_1632P25",
       "440": "RES_3840_1632P24",
+      "441": "RES_1520_2688P60",
+      "442": "RES_1520_2688P50",
+      "443": "RES_1520_2688P30",
+      "444": "RES_1520_2688P25",
+      "445": "RES_1520_2688P24",
       "446": "RES_3072_3072P60",
-      "447": "RES_3072_3072P50"
+      "447": "RES_3072_3072P50",
+      "448": "RES_3072_3072P48",
+      "450": "RES_1728_3072P60",
+      "451": "RES_1728_3072P50",
+      "452": "RES_1728_3072P48",
+      "453": "RES_1728_3072P30",
+      "454": "RES_1728_3072P25",
+      "455": "RES_1728_3072P24",
+      "468": "RES_1520_2688P48"
     },
     "insta360.messages.VideoSubMode": {
       "0": "VIDEO_NORMAL",

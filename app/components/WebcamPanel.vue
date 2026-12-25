@@ -1,70 +1,107 @@
 <script setup lang="ts">
 import { useClipboard } from "@vueuse/core";
 
-const STALL_MESSAGE =
-  "The camera stopped sending video. Its screen may have gone to sleep. Tap the camera's screen to wake it.";
-
-const { enabled, status, error, turnOn, turnOff } = useWebcam();
+/** How webcam mode is going, while there is anything to say. WebcamSwitch turns it on. */
+const { enabled, status, phase, error, refused, turnOff } = useWebcam();
 const { copy, copied } = useClipboard({ copiedDuring: 1500 });
 
-/** Inline, not a link: the desktop webview has no way to open an external page. */
 const setupOpen = ref(false);
 
-/** True while a turn-on or turn-off call is in flight, so the switch can't be double-flipped. */
-const pending = ref(false);
+const url = computed(() => (enabled.value ? (status.value?.url ?? "") : ""));
 
-async function toggle(value: boolean) {
-  pending.value = true;
-  try {
-    await (value ? turnOn() : turnOff());
-  } finally {
-    pending.value = false;
-  }
+interface Line {
+  text: string;
+  icon: string;
+  tone: string;
+  spin?: boolean;
 }
 
-const url = computed(() => status.value?.url ?? "");
-
-const line = computed(() => {
+const line = computed<Line | null>(() => {
   const current = status.value;
-  switch (current?.state) {
-    case "streaming": {
-      const size = current.width && current.height ? ` · ${current.width}×${current.height}` : "";
-      return { text: `Streaming${size}`, icon: "i-lucide-radio", tone: "text-success" };
+  switch (phase.value) {
+    case "serving": {
+      const size = current?.width && current.height ? ` · ${current.width}×${current.height}` : "";
+      return current?.clients
+        ? { text: `The picture is being received${size}`, icon: "i-lucide-radio", tone: "success" }
+        : { text: `Ready for OBS to connect${size}`, icon: "i-lucide-radio", tone: "neutral" };
     }
     case "stalled":
-      return { text: STALL_MESSAGE, icon: "i-lucide-triangle-alert", tone: "text-warning" };
-    case "stopped":
-      return { text: "Camera disconnected", icon: "i-lucide-wifi-off", tone: "text-muted" };
-    default:
       return {
-        text: "Waiting for camera",
+        text: "The camera stopped sending video. Its screen may have gone to sleep. Tap the camera's screen to wake it.",
+        icon: "i-lucide-triangle-alert",
+        tone: "warning",
+      };
+    case "disconnected":
+      return { text: "Camera disconnected", icon: "i-lucide-wifi-off", tone: "neutral" };
+    case "requested":
+      return {
+        text: "Waiting for the camera",
         icon: "i-lucide-loader-circle",
-        tone: "text-muted",
+        tone: "neutral",
         spin: true,
       };
+    case "stopping":
+      return {
+        text: "Stopping",
+        icon: "i-lucide-loader-circle",
+        tone: "neutral",
+        spin: true,
+      };
+    case "uncertain":
+      return {
+        text: "The app could not confirm that webcam mode stopped. Downloads wait until it has.",
+        icon: "i-lucide-triangle-alert",
+        tone: "warning",
+      };
+    default:
+      return null;
   }
 });
+
+/** The colour is on the icon alone: as text these fall short on a light panel. */
+const TONES: Record<string, string> = {
+  success: "text-success",
+  warning: "text-warning",
+  neutral: "text-muted",
+};
 </script>
 
 <template>
   <section
-    class="flex flex-col gap-3 rounded-[18px] border border-default bg-elevated/40 p-3"
+    v-if="enabled || line || error || refused"
+    class="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-default px-4 py-2 sm:px-6"
     aria-label="Webcam mode"
   >
-    <USwitch
-      :model-value="enabled"
-      :loading="pending"
-      :disabled="pending"
-      size="md"
-      label="Webcam mode"
-      description="Stream the preview to OBS."
-      @update:model-value="toggle"
-    />
+    <p v-if="error" class="flex items-start gap-2 text-sm text-default" role="alert">
+      <UIcon name="i-lucide-triangle-alert" class="mt-0.5 size-4 shrink-0 text-error" />
+      <span class="min-w-0">{{ error }}</span>
+    </p>
 
-    <p v-if="error" class="text-sm text-error">{{ error }}</p>
+    <div v-if="refused" class="flex flex-wrap items-center gap-x-3 gap-y-2" role="status">
+      <p class="min-w-0 text-sm text-default">
+        You can turn on webcam mode once your downloads are done.
+      </p>
+      <UButton label="See downloads" color="neutral" variant="outline" size="md" to="/downloads" />
+    </div>
 
-    <template v-if="enabled">
-      <UFieldGroup v-if="url" class="w-full">
+    <div v-if="line" class="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-2">
+      <p class="flex min-w-0 items-start gap-2 text-sm text-default" role="status">
+        <UIcon
+          :name="line.icon"
+          class="mt-0.5 size-4 shrink-0"
+          :class="[TONES[line.tone], line.spin && 'motion-safe:animate-spin']"
+        />
+        <span class="min-w-0">{{ line.text }}</span>
+      </p>
+      <UButton
+        v-if="phase === 'uncertain'"
+        label="Try again"
+        color="neutral"
+        variant="outline"
+        size="md"
+        @click="turnOff"
+      />
+      <UFieldGroup v-if="url" class="min-w-64 flex-1">
         <UInput
           :model-value="url"
           readonly
@@ -82,45 +119,46 @@ const line = computed(() => {
           @click="copy(url)"
         />
       </UFieldGroup>
+    </div>
 
-      <p class="flex items-start gap-2 text-sm" :class="line.tone" role="status">
-        <UIcon
-          :name="line.icon"
-          class="mt-0.5 size-4 shrink-0"
-          :class="line.spin ? 'animate-spin' : ''"
-        />
-        <span>{{ line.text }}</span>
-      </p>
+    <UButton
+      v-if="enabled"
+      label="Set up OBS"
+      icon="i-lucide-circle-help"
+      color="neutral"
+      variant="outline"
+      size="md"
+      @click="setupOpen = true"
+    />
 
-      <UCollapsible v-model:open="setupOpen" class="flex flex-col items-start gap-2">
-        <UButton
-          label="Set up OBS"
-          :trailing-icon="setupOpen ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'"
-          color="neutral"
-          variant="link"
-          size="md"
-          class="px-0"
-        />
-        <template #content>
-          <ol class="list-decimal space-y-1 pl-5 text-sm text-muted">
-            <li>
-              In OBS, under <span class="text-highlighted">Sources</span>, select + and choose
-              <span class="text-highlighted">Browser</span>.
-            </li>
-            <li>Paste the address above into <span class="text-highlighted">URL</span>.</li>
-            <li>
-              Set <span class="text-highlighted">Width</span> and
-              <span class="text-highlighted">Height</span> to your canvas size, such as 1920 and
-              1080. Then select OK.
-            </li>
-            <li>
-              Select <span class="text-highlighted">Start Virtual Camera</span>, and pick
-              <span class="text-highlighted">OBS Virtual Camera</span> in Zoom, Meet, Teams or
-              Discord.
-            </li>
-          </ol>
-        </template>
-      </UCollapsible>
-    </template>
+    <!-- In the app, not a link: the desktop webview has no way to open an external page. -->
+    <UModal
+      v-model:open="setupOpen"
+      title="Set up OBS"
+      description="Show the camera's picture in OBS, and from there in your calls."
+    >
+      <template #body>
+        <ol class="list-decimal space-y-2 pl-5 text-sm text-default">
+          <li>
+            In OBS, under <strong class="font-medium text-highlighted">Sources</strong>, select +
+            and choose <strong class="font-medium text-highlighted">Browser</strong>.
+          </li>
+          <li>
+            Copy the stream address from this page and paste it into
+            <strong class="font-medium text-highlighted">URL</strong>.
+          </li>
+          <li>
+            Set <strong class="font-medium text-highlighted">Width</strong> and
+            <strong class="font-medium text-highlighted">Height</strong> to your canvas size, such
+            as 1920 and 1080. Then select OK.
+          </li>
+          <li>
+            Select <strong class="font-medium text-highlighted">Start Virtual Camera</strong>, and
+            pick <strong class="font-medium text-highlighted">OBS Virtual Camera</strong> in Zoom,
+            Meet, Teams or Discord.
+          </li>
+        </ol>
+      </template>
+    </UModal>
   </section>
 </template>

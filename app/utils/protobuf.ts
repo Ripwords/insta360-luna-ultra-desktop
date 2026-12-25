@@ -107,3 +107,13 @@ export function decodeRaw(bytes: Uint8Array): RawField[] {
   }
   return out;
 }
+
+/** A float32 field. Zero is written out, as the official app does for coordinates. */
+export function encodeFloat32(field: number, value: number): number[] {
+  const bytes = new Uint8Array(4);
+  new DataView(bytes.buffer).setFloat32(0, value, true);
+  return [...encodeTag(field, WIRE_32BIT), ...bytes];
+}
+
+export const readFloat32 = (bytes: Uint8Array): number | null =>
+  bytes.length === 4 ? new DataView(bytes.buffer, bytes.byteOffset, 4).getFloat32(0, true) : null;

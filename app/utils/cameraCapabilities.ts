@@ -19,8 +19,8 @@
  *   https://onlinemanual.insta360.com/lunaultra/en-us/operation-tutorials/shooting-preview/shooting-specs/i-log
  */
 
-import type { CaptureModeId } from "~/utils/cameraModes";
 import { resolutionParts } from "~/utils/cameraLabels";
+import type { CaptureModeId } from "~/utils/cameraModes";
 
 /** Every colour mode this firmware has, in the order the camera lists them. */
 const ALL_COLOR_MODES = ["COLOR_MODE_NORMAL", "COLOR_MODE_LOG", "COLOR_MODE_HDR"] as const;
@@ -40,6 +40,7 @@ const COLOR_MODES_BY_CAPTURE_MODE: Partial<Record<CaptureModeId, readonly string
   pure: STANDARD_ONLY,
   slowmo: STANDARD_ONLY,
   timelapse: STANDARD_ONLY,
+  timeshift: STANDARD_ONLY,
 };
 
 /**
@@ -51,7 +52,13 @@ const COLOR_MODES_BY_CAPTURE_MODE: Partial<Record<CaptureModeId, readonly string
  * — the same class of lie as reading a stale enum. Entering the mode writes the
  * reset rather than assuming it.
  */
-const RESET_TO_STANDARD = new Set<CaptureModeId>(["pano", "pure", "slowmo", "timelapse"]);
+const RESET_TO_STANDARD = new Set<CaptureModeId>([
+  "pano",
+  "pure",
+  "slowmo",
+  "timelapse",
+  "timeshift",
+]);
 
 /** Whether entering this mode should force Standard colour and no filter. */
 export const resetsToStandard = (modeId: string): boolean =>
@@ -91,10 +98,13 @@ export const filterHasIntensity = (filter: string | undefined): boolean =>
  */
 const COLOR_MODES_WITHOUT_FILTERS = new Set(["COLOR_MODE_HDR"]);
 
+/** Capture modes that never take a filter. */
+const MODES_WITHOUT_FILTERS = new Set<string>(["pano"]);
+
 /**
  * Whether filters are available in the camera's current state.
  *
- * Two independent rules: the colour mode has to allow them at all, and the
+ * The capture mode and the colour mode have to allow them at all, and the
  * recording resolution has to be within "Video at 4K@60fps or lower" — no 8K, no
  * high frame rates. Resolution names carry both numbers (RES_3840_2160P60), so
  * that half reads straight off the name.
@@ -103,12 +113,18 @@ const COLOR_MODES_WITHOUT_FILTERS = new Set(["COLOR_MODE_HDR"]);
  * then refuses is a visible, recoverable error; hiding one it actually has is
  * invisible, and we would never hear about it.
  */
-export function supportsFilter(state: { resolution?: string; colorMode?: string }): boolean {
+export function supportsFilter(state: {
+  modeId?: string;
+  resolution?: string;
+  colorMode?: string;
+}): boolean {
+  if (state.modeId && MODES_WITHOUT_FILTERS.has(state.modeId)) return false;
   if (state.colorMode && COLOR_MODES_WITHOUT_FILTERS.has(state.colorMode)) return false;
-  if (!state.resolution) return true;
-  const match = /^RES_(\d+)_\d+P(\d+)$/.exec(state.resolution);
-  if (!match) return true;
-  return Number(match[1]) <= 3840 && Number(match[2]) <= 60;
+  // A photo has no recording format, though its options still carry one
+  if (!state.resolution || state.modeId === "photo") return true;
+  const res = parseResolution(state.resolution);
+  if (!res) return true;
+  return Math.max(res.width, res.height) <= 3840 && res.fps <= 60;
 }
 
 /**
@@ -128,9 +144,8 @@ export const supportsColorMode = (modeId: string): boolean =>
  * The colour modes selectable in this capture mode, in camera order. Empty when
  * the mode has no picker, which callers use to hide the control outright.
  *
- * A single-entry list is deliberate rather than a reason to hide the control:
- * "Standard, and that is the only choice here" is worth showing, where a missing
- * chip would leave you wondering what the camera is shooting.
+ * A mode with one colour mode is not a choice, so callers show it as a readout
+ * and not as something to press.
  */
 export const colorModesFor = (modeId: string): string[] => [
   ...(COLOR_MODES_BY_CAPTURE_MODE[modeId as CaptureModeId] ?? []),
@@ -149,6 +164,9 @@ export const colorModesFor = (modeId: string): string[] => [
  * So this list only grows by measurement. See
  * docs/superpowers/specs/2026-07-25-camera-protocol-calibration.md, and
  * PENDING_RESOLUTIONS below for the ones still waiting on a name.
+ *
+ * The last group was not measured here. OpenInstaCine recorded the official app
+ * writing those numbers, and the camera reading them back, on firmware 1.1.15.
  */
 export const MEASURED_RESOLUTIONS = [
   "RES_7680_4320P30",
@@ -189,6 +207,37 @@ export const MEASURED_RESOLUTIONS = [
   "RES_2688_1520P30",
   "RES_2688_1520P25",
   "RES_2688_1520P24",
+  // Recorded by OpenInstaCine
+  "RES_7680_3268P30",
+  "RES_7680_3268P25",
+  "RES_7680_3268P24",
+  "RES_3840_2160P60",
+  "RES_3840_2160P25",
+  "RES_3072_3072P48",
+  "RES_3072_3072P30",
+  "RES_3072_3072P25",
+  "RES_3072_3072P24",
+  "RES_2160_3840P30",
+  "RES_2160_3840P25",
+  "RES_2160_3840P24",
+  "RES_1728_3072P60",
+  "RES_1728_3072P50",
+  "RES_1728_3072P48",
+  "RES_1728_3072P30",
+  "RES_1728_3072P25",
+  "RES_1728_3072P24",
+  "RES_1520_2688P60",
+  "RES_1520_2688P50",
+  "RES_1520_2688P48",
+  "RES_1520_2688P30",
+  "RES_1520_2688P25",
+  "RES_1520_2688P24",
+  "RES_1080_1920P60",
+  "RES_1080_1920P50",
+  "RES_1080_1920P48",
+  "RES_1080_1920P30",
+  "RES_1080_1920P25",
+  "RES_1080_1920P24",
 ];
 
 /**
@@ -220,17 +269,19 @@ function parseResolution(name: string) {
  * Framerate alone is not a sufficient filter, which cost a bug: 8K tops out at
  * 30fps, so a rule of "60 and below" happily admitted it to PureVideo and a
  * rule of "30 only" admitted it to Timelapse, neither of which shoots 8K.
- * Every rule below constrains the frame size as well.
+ * Every rule below names the frames as well.
  */
-const rule =
-  (maxWidth: number, fps: number[], allowSquare = false) =>
-  (name: string) => {
-    const res = parseResolution(name);
-    if (!res) return false;
-    if (res.width > maxWidth) return false;
-    if (!allowSquare && res.width === res.height) return false;
-    return fps.includes(res.fps);
-  };
+const rule = (sizes: string[], aspects: string[], fps: number[]) => (name: string) => {
+  const res = resolutionParts(name);
+  return (
+    res !== null &&
+    sizes.includes(res.size) &&
+    aspects.includes(res.aspect) &&
+    fps.includes(res.fps)
+  );
+};
+
+const LANDSCAPE = ["16:9", "2.35:1"];
 
 /**
  * Which resolutions each mode offers, from the manual's per-mode tables
@@ -241,11 +292,19 @@ const RESOLUTIONS_BY_CAPTURE_MODE: Partial<Record<CaptureModeId, readonly string
   video: MEASURED_RESOLUTIONS,
   // "4K / 3K 9:16 / 2.7K / 1080p at 24-60" — no 8K, and the 1:1 crop is
   // Video-only, so the square frames are excluded here too
-  pure: MEASURED_RESOLUTIONS.filter(rule(3840, [60, 50, 48, 30, 25, 24])),
+  pure: MEASURED_RESOLUTIONS.filter(
+    (name) =>
+      rule(["4K", "2.7K", "1080p"], LANDSCAPE, [60, 50, 48, 30, 25, 24])(name) ||
+      rule(["3K"], ["9:16"], [60, 50, 48, 30, 25, 24])(name),
+  ),
   // "4K and 2.7K at 100/120; 1080p also 200/240"
-  slowmo: MEASURED_RESOLUTIONS.filter(rule(3840, [240, 200, 120, 100])),
+  slowmo: MEASURED_RESOLUTIONS.filter(
+    rule(["4K", "2.7K", "1080p"], LANDSCAPE, [240, 200, 120, 100]),
+  ),
   // "4K / 2.7K / 1080p at 30 only"
-  timelapse: MEASURED_RESOLUTIONS.filter(rule(3840, [30])),
+  timelapse: MEASURED_RESOLUTIONS.filter(rule(["4K", "2.7K", "1080p"], ["16:9"], [30])),
+  // As the official app offers it
+  timeshift: MEASURED_RESOLUTIONS.filter(rule(["4K", "1080p"], ["16:9"], [30])),
 };
 
 /** The recording resolutions this capture mode offers, in the camera's order. */

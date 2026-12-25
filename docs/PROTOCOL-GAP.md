@@ -46,6 +46,14 @@ folds the camera when an app connects, and START_LIVE_STREAM
 alone no longer brings it out; `SET_STANDBY_MODE` `WAKE_UP` is acknowledged but
 does nothing. The app now sends the announcement before every START.
 
+**Reported by other projects, not confirmed on device here:** command 226 also
+takes an absolute angle. Action 5 carries roll, pitch and yaw as floats in field
+5 (subfields 1 to 3). Action 6 asks for the current angle, and the reply counts
+the same axes from 2. `248` with field 1 = 1, followed by 118 with state 5, is
+said to wake a parked gimbal. The app uses actions 5 and 6 to point the gimbal
+for local control, and action 6 to steer point-to-point moves. It doesn't use the
+wake command.
+
 ## Where the 297 sit
 
 | Area                       | Count  | Note                                            |
@@ -154,7 +162,30 @@ af_lens_info.proto                   notifications/focus_state.proto
 notifications/auto_focus_mode.proto
 ```
 
-"No stored option corresponds to it" was right, and was the wrong place to look.
+"No stored option corresponds to it" was right about reading. Captures published
+since show the app **writing** photography option 94 with the tapped region, so
+no focus command is needed.
+
+## Numbers learned since (2026-12-25)
+
+From captures of the official app on firmware 1.1.15, published by
+[OpenInstaCine](https://github.com/erik-sutton95/OpenInstaCine) and
+[LunaBridge](https://github.com/CaptRauti/LunaBridge). Only the wire facts were
+used, not their code. None has been re-measured here.
+
+| Code | Meaning                                                 |
+| ---- | ------------------------------------------------------- |
+| 17   | Read the timelapse options                              |
+| 18   | Write the timelapse options (interval in ms)            |
+| 22   | Start a timelapse                                       |
+| 23   | Stop a timelapse                                        |
+| 231  | End automatic tracking                                  |
+| 237  | Track the subject in a box                              |
+| 238  | Cancel tracking                                         |
+| 244  | Choose where in the frame to keep the subject           |
+| 246  | Start automatic tracking                                |
+| 0x85 | Media substream with the tracking state and box         |
+| 169  | Device option, not a command: the lens accessory fitted |
 
 ## Zoom — shipping already, through the wrong mechanism
 

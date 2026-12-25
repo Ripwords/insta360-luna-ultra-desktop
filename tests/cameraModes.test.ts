@@ -10,6 +10,7 @@ describe("CAPTURE_MODES", () => {
       "photo",
       "pano",
       "timelapse",
+      "timeshift",
     ]);
   });
 
@@ -69,6 +70,11 @@ describe("modeForState", () => {
   it("falls back to the photo sub-mode when video reports none", () => {
     expect(modeForState("VIDEO_NONE", "PHOTO_INSTA_PANO")?.id).toBe("pano");
     expect(modeForState("VIDEO_NONE", "PHOTO_SINGLE")?.id).toBe("photo");
+  });
+
+  it("reads an omitted sub-mode as its zero when the other side is none", () => {
+    expect(modeForState("VIDEO_NONE", undefined)?.id).toBe("photo");
+    expect(modeForState(undefined, "PHOTO_NONE")?.id).toBe("video");
   });
 
   it("returns null when neither sub-mode is recognised", () => {

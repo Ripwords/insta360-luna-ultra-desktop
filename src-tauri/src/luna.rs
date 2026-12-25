@@ -18,6 +18,7 @@ use tokio::net::TcpStream;
 use tokio::sync::{broadcast, oneshot, Mutex};
 use tokio::task::JoinHandle;
 
+
 const UCD2_MAGIC: &[u8; 4] = b"UCD2";
 const UCD2_VERSION: u8 = 0x01;
 const UCD2_FLAGS: u8 = 0x0c;
@@ -29,9 +30,12 @@ const UCD2_MEDIA: u8 = 0x01;
 /// Every media frame opens with a 9-byte header; the Annex-B elementary
 /// stream begins immediately after it.
 const MEDIA_HEADER_LEN: usize = 9;
-/// Substream selector, the first header byte. 0x30 is the secondary preview
-/// and 0x40 is gyro; only the primary video is forwarded.
+/// Substream selector, the first header byte. 0x30 is IMU data and 0x40 the
+/// live shutter time; neither is used.
 pub(crate) const MEDIA_VIDEO: u8 = 0x20;
+/// Subject tracking state and box, sent alongside the video frames while the
+/// camera is tracking or looking for a subject.
+const MEDIA_TRACK: u8 = 0x85;
 
 pub(crate) const CODE_START_LIVE_STREAM: u16 = 1;
 pub(crate) const CODE_STOP_LIVE_STREAM: u16 = 2;
@@ -48,10 +52,32 @@ const CODE_GET_PHOTOGRAPHY_OPTIONS: u16 = 10;
 const CODE_DELETE_FILES: u16 = 12;
 const CODE_GET_FILE_LIST: u16 = 13;
 const CODE_GET_CURRENT_CAPTURE_STATUS: u16 = 15;
+const CODE_GET_TIMELAPSE_OPTIONS: u16 = 17;
+const CODE_SET_TIMELAPSE_OPTIONS: u16 = 18;
+const CODE_START_TIMELAPSE: u16 = 22;
+const CODE_STOP_TIMELAPSE: u16 = 23;
 /// PHONE_COMMAND_GIMBAL_CONTROL. Not in the vendored schema, which has no
 /// gimbal at all; known from captures of the official app on a Luna Ultra.
 /// Moves, recenters or flips the gimbal; nothing destructive.
 const CODE_GIMBAL_CONTROL: u16 = 226;
+/// Subject tracking (Deep Track). None of these touches files or settings.
+const CODE_CLOSE_TRACKING: u16 = 231;
+const CODE_OPEN_TRACKING_WITH_RECT: u16 = 237;
+const CODE_CANCEL_TRACKING: u16 = 238;
+const CODE_SET_TRACK_COMPOSITION: u16 = 244;
+const CODE_START_TRACK_AUTO_DETECT: u16 = 246;
+
+const NOTIFY_BATTERY_UPDATE: u16 = 8195;
+const NOTIFY_BATTERY_LOW: u16 = 8196;
+const NOTIFY_STORAGE_UPDATE: u16 = 8198;
+const NOTIFY_STORAGE_FULL: u16 = 8199;
+const NOTIFY_TEMPERATURE: u16 = 8214;
+const NOTIFY_REMAINING: u16 = 8225;
+const NOTIFY_CAPTURE_MODE: u16 = 8275;
+const NOTIFY_TRACK_STATE: u16 = 8315;
+const NOTIFY_LENS_ACCESSORIES_INFO: u16 = 8333;
+const NOTIFY_PHOTOGRAPHY_OPTIONS: u16 = 8334;
+const NOTIFY_LENS_ACCESSORY_CHANGED: u16 = 8341;
 
 const CONTROL_PORT: u16 = 6666;
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(1500);
@@ -534,7 +560,39 @@ fn large_options_body() -> Vec<u8> {
 
 /// Wraps a connected control socket in a session and starts its reader,
 /// which routes command responses and forwards primary video.
-fn start_session(stream: TcpStream, first_seq: u8) -> Arc<Session> {
+/// Something the camera sent on its own, forwarded to the UI undecoded: the
+/// frontend owns the schema.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub(crate) enum CameraEvent {
+    Notification { code: u16, body: Vec<u8> },
+    Track { body: Vec<u8> },
+}
+
+/// Notifications the UI acts on. The camera sends many more, some of them
+/// several times a second, and none of those should cost an IPC message.
+fn is_forwarded_notification(code: u16) -> bool {
+    matches!(
+        code,
+        NOTIFY_BATTERY_UPDATE
+            | NOTIFY_BATTERY_LOW
+            | NOTIFY_STORAGE_UPDATE
+            | NOTIFY_STORAGE_FULL
+            | NOTIFY_TEMPERATURE
+            | NOTIFY_REMAINING
+            | NOTIFY_CAPTURE_MODE
+            | NOTIFY_TRACK_STATE
+            | NOTIFY_LENS_ACCESSORIES_INFO
+            | NOTIFY_PHOTOGRAPHY_OPTIONS
+            | NOTIFY_LENS_ACCESSORY_CHANGED
+    )
+}
+
+fn start_session(
+    stream: TcpStream,
+    first_seq: u8,
+    on_event: impl Fn(CameraEvent) + Send + 'static,
+) -> Arc<Session> {
     let (mut read_half, write_half) = stream.into_split();
     let pending: Arc<StdMutex<HashMap<u16, oneshot::Sender<RawResponse>>>> = Arc::default();
 
@@ -588,9 +646,18 @@ fn start_session(stream: TcpStream, first_seq: u8) -> Arc<Session> {
                                 *last_video.lock().unwrap() = Some(Instant::now());
                                 let _ = stream_tx.send(data);
                             }
-                            // Notifications (PTZ_STATE and friends) have no listener yet
+                            Frame::Media { substream, data } if substream == MEDIA_TRACK => {
+                                on_event(CameraEvent::Track { body: data });
+                            }
+                            Frame::File(notification)
+                                if is_forwarded_notification(notification.code) =>
+                            {
+                                on_event(CameraEvent::Notification {
+                                    code: notification.code,
+                                    body: notification.body,
+                                });
+                            }
                             Frame::File(_) => {}
-                            // Secondary preview and gyro substreams are ignored
                             Frame::Media { .. } => {}
                             // STREAM frames are keepalive echoes, never video
                             Frame::Stream => {}
@@ -619,7 +686,10 @@ async fn open_session(
     .map_err(|_| format!("connecting to {host}:{CONTROL_PORT} timed out"))?
     .map_err(|e| format!("cannot reach camera at {host}:{CONTROL_PORT}: {e}"))?;
 
-    let session = start_session(stream, 0x24);
+    let event_app = app.clone();
+    let session = start_session(stream, 0x24, move |event| {
+        let _ = event_app.emit("luna://event", event);
+    });
 
     // STREAM hello authorizes the HTTP media index a moment later
     session.write_numbered(build_stream_hello).await?;
@@ -818,7 +888,17 @@ fn is_allowed_command(code: u16) -> bool {
             | CODE_GET_PHOTOGRAPHY_OPTIONS
             | CODE_GET_CURRENT_CAPTURE_STATUS
             | CODE_GET_FILE_LIST
+            | CODE_GET_TIMELAPSE_OPTIONS
+            | CODE_SET_TIMELAPSE_OPTIONS
+            | CODE_START_TIMELAPSE
+            | CODE_STOP_TIMELAPSE
             | CODE_GIMBAL_CONTROL
+            | CODE_SET_ACCESS_CAMERA_FILE_STATE
+            | CODE_CLOSE_TRACKING
+            | CODE_OPEN_TRACKING_WITH_RECT
+            | CODE_CANCEL_TRACKING
+            | CODE_SET_TRACK_COMPOSITION
+            | CODE_START_TRACK_AUTO_DETECT
     )
 }
 
@@ -961,7 +1041,7 @@ pub(crate) mod fake {
             }
         });
         let stream = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
-        (start_session(stream, 0), FakeCamera { codes, task })
+        (start_session(stream, 0, |_| {}), FakeCamera { codes, task })
     }
 }
 
@@ -1188,6 +1268,89 @@ mod tests {
             "deletion has its own command"
         );
         assert!(!is_allowed_command(9999), "unknown codes must be refused");
+    }
+
+    #[test]
+    fn tracking_and_timelapse_commands_are_allowed() {
+        for code in [17, 18, 22, 23, 118, 231, 237, 238, 244, 246] {
+            assert!(is_allowed_command(code), "code {code} should be allowed");
+        }
+        // Reading the composition resets it to the centre
+        assert!(!is_allowed_command(245));
+    }
+
+    #[test]
+    fn notifications_the_frontend_decodes_are_forwarded() {
+        for code in [
+            8195, 8196, 8198, 8199, 8214, 8225, 8275, 8315, 8333, 8334, 8341,
+        ] {
+            assert!(is_forwarded_notification(code), "code {code} was dropped");
+        }
+        assert!(!is_forwarded_notification(8302));
+    }
+
+    #[test]
+    fn camera_events_serialize_as_the_frontend_reads_them() {
+        let notification = CameraEvent::Notification {
+            code: 8333,
+            body: vec![8, 13],
+        };
+        assert_eq!(
+            serde_json::to_string(&notification).unwrap(),
+            r#"{"kind":"notification","code":8333,"body":[8,13]}"#
+        );
+        let track = CameraEvent::Track { body: vec![16, 2] };
+        assert_eq!(
+            serde_json::to_string(&track).unwrap(),
+            r#"{"kind":"track","body":[16,2]}"#
+        );
+    }
+
+    #[tokio::test]
+    async fn session_forwards_tracking_and_listed_notifications_only() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let client = TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let (mut camera, _) = listener.accept().await.unwrap();
+        let (tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+        let session = start_session(client, 0, move |event| {
+            let _ = tx.send(event);
+        });
+
+        // Unlisted notification, then video, then the two that count
+        let mut wire = build_file_command(0, 8302, 1, &[0x08, 0x01]);
+        wire.append(&mut media_payload(MEDIA_VIDEO, &[0, 0, 0, 1]));
+        wire.append(&mut media_payload(MEDIA_TRACK, &[0x10, 0x02]));
+        wire.append(&mut build_file_command(0, 8333, 2, &[0x08, 0x0d]));
+        camera.write_all(&wire).await.unwrap();
+
+        async fn next(
+            events: &mut tokio::sync::mpsc::UnboundedReceiver<CameraEvent>,
+        ) -> Option<CameraEvent> {
+            tokio::time::timeout(Duration::from_secs(3), events.recv())
+                .await
+                .expect("no event arrived")
+        }
+        assert_eq!(
+            next(&mut events).await,
+            Some(CameraEvent::Track {
+                body: vec![0x10, 0x02]
+            })
+        );
+        assert_eq!(
+            next(&mut events).await,
+            Some(CameraEvent::Notification {
+                code: 8333,
+                body: vec![0x08, 0x0d]
+            })
+        );
+        drop(session);
+    }
+
+    fn media_payload(substream: u8, data: &[u8]) -> Vec<u8> {
+        let mut frame = fake::media_frame(data);
+        frame[12] = substream;
+        frame
     }
 
     /// Video rides UCD2 type 0x01, not STREAM. Each media frame begins with a

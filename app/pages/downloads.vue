@@ -39,7 +39,7 @@ const hasFinished = computed(() =>
         v-if="queue.length === 0"
         class="flex h-full flex-col items-center justify-center gap-4 text-center"
       >
-        <span class="flex size-14 items-center justify-center rounded-2xl bg-muted">
+        <span class="flex size-14 items-center justify-center rounded-lg bg-muted">
           <UIcon name="i-lucide-arrow-down-to-line" class="size-7 text-dimmed" />
         </span>
         <div class="space-y-1">
@@ -52,7 +52,7 @@ const hasFinished = computed(() =>
       </div>
 
       <div v-else class="mx-auto w-full max-w-3xl space-y-2">
-        <p v-if="active.length > 0" class="pb-1 font-mono text-xs text-muted tabular-nums">
+        <p v-if="active.length > 0" class="pb-1 font-mono text-sm text-muted tabular-nums">
           {{ active.length }} in progress · {{ completed.length }} done
         </p>
 
@@ -125,15 +125,15 @@ const hasFinished = computed(() =>
               </UBadge>
             </div>
 
-            <p v-if="entry.status === 'done'" class="truncate text-xs text-muted">
+            <p v-if="entry.status === 'done'" class="truncate text-sm text-muted">
               Saved to {{ entry.savedTo }} · {{ formatBytes(entry.item.size) }}
             </p>
-            <p v-else-if="entry.status === 'error'" class="truncate text-xs text-error">
+            <p v-else-if="entry.status === 'error'" class="truncate text-sm text-error">
               {{ entry.error }}
             </p>
             <template v-else>
               <UProgress :model-value="entry.progress" size="sm" class="max-w-64" />
-              <p v-if="entry.bytesWritten" class="truncate text-xs text-muted tabular-nums">
+              <p v-if="entry.bytesWritten" class="truncate text-sm text-muted tabular-nums">
                 {{ formatBytes(entry.bytesWritten) }} transferred
               </p>
             </template>
@@ -148,7 +148,7 @@ const hasFinished = computed(() =>
             <UButton
               v-else-if="entry.status === 'error'"
               label="Retry"
-              size="xs"
+              size="md"
               color="neutral"
               variant="outline"
               icon="i-lucide-rotate-cw"
@@ -156,7 +156,7 @@ const hasFinished = computed(() =>
             />
             <span
               v-else-if="entry.progress !== null"
-              class="font-mono text-xs text-muted tabular-nums"
+              class="font-mono text-sm text-muted tabular-nums"
               >{{ entry.progress }}%</span
             >
           </div>

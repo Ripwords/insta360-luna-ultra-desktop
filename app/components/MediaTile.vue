@@ -36,14 +36,14 @@ function onTileClick(event: MouseEvent) {
       :src="item.srcUrl"
       :lrv="item.lrvUrl"
       img-class="size-full object-cover transition-transform duration-300"
-      :class="selected ? 'scale-[0.88] rounded-md' : 'group-hover:scale-[1.03]'"
+      :class="selected ? 'scale-[0.88] overflow-hidden rounded-md' : 'group-hover:scale-[1.03]'"
     />
     <CameraImage
       v-else-if="item.renderable"
       :src="item.srcUrl"
       :alt="item.name"
       img-class="size-full object-cover transition-transform duration-300"
-      :class="selected ? 'scale-[0.88] rounded-md' : 'group-hover:scale-[1.03]'"
+      :class="selected ? 'scale-[0.88] overflow-hidden rounded-md' : 'group-hover:scale-[1.03]'"
       @loaded="emit('loaded', $event)"
     />
     <!-- RAW with a sibling JPG (RAW+JPEG pair): show the JPG as its thumbnail -->
@@ -52,7 +52,7 @@ function onTileClick(event: MouseEvent) {
       :src="item.previewUrl"
       :alt="item.name"
       img-class="size-full object-cover transition-transform duration-300"
-      :class="selected ? 'scale-[0.88] rounded-md' : 'group-hover:scale-[1.03]'"
+      :class="selected ? 'scale-[0.88] overflow-hidden rounded-md' : 'group-hover:scale-[1.03]'"
     />
     <RawImage
       v-else
@@ -61,7 +61,7 @@ function onTileClick(event: MouseEvent) {
       prefer="smallest"
       :max-bytes="2_000_000"
       img-class="size-full object-cover transition-transform duration-300"
-      :class="selected ? 'scale-[0.88] rounded-md' : 'group-hover:scale-[1.03]'"
+      :class="selected ? 'scale-[0.88] overflow-hidden rounded-md' : 'group-hover:scale-[1.03]'"
     />
 
     <button

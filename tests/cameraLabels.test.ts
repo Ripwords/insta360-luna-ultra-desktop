@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  durationLabel,
+  fieldLabel,
+  formatRemaining,
+  kelvinLabel,
+  messageFor,
+  valueLabel,
   ISO_STEPS,
   isoLabel,
   optionLabel,
@@ -16,6 +22,8 @@ import {
   resolutionParts,
   composeResolution,
   zoomLabel,
+  zoomMarksFor,
+  zoomMaxFor,
 } from "~/utils/cameraLabels";
 
 describe("shutterLabel", () => {
@@ -26,13 +34,13 @@ describe("shutterLabel", () => {
   });
 
   it("renders whole seconds with a unit", () => {
-    expect(shutterLabel("SPEED_60")).toBe("60s");
-    expect(shutterLabel("SPEED_1")).toBe("1s");
+    expect(shutterLabel("SPEED_60")).toBe("60 s");
+    expect(shutterLabel("SPEED_1")).toBe("1 s");
   });
 
   it("renders decimals, where P is the decimal point", () => {
-    expect(shutterLabel("SPEED_1P6")).toBe("1.6s");
-    expect(shutterLabel("SPEED_1P3")).toBe("1.3s");
+    expect(shutterLabel("SPEED_1P6")).toBe("1.6 s");
+    expect(shutterLabel("SPEED_1P3")).toBe("1.3 s");
   });
 
   it("handles fractions with a decimal denominator", () => {
@@ -119,7 +127,7 @@ describe("optionLabel", () => {
 
   it("labels white balance presets cleanly", () => {
     expect(optionLabel("WB_AUTO")).toBe("Auto");
-    expect(optionLabel("WB_5000K")).toBe("5000K");
+    expect(optionLabel("WB_5000K")).toBe("5000 K");
   });
 
   it("tidies unlisted enum values instead of failing", () => {
@@ -255,5 +263,72 @@ describe("resolutionParts", () => {
 
   it("composes nothing for a combination the camera has no frame size for", () => {
     expect(composeResolution("8K", "1:1", 30)).toBeNull();
+  });
+});
+
+describe("formatRemaining", () => {
+  it("rounds to whole minutes before splitting off the hours", () => {
+    expect(formatRemaining(3599)).toBe("1 h");
+    expect(formatRemaining(7170)).toBe("2 h");
+    expect(formatRemaining(4800)).toBe("1 h 20 min");
+    expect(formatRemaining(600)).toBe("10 min");
+  });
+
+  it("does not round the last minute away", () => {
+    expect(formatRemaining(59)).toBe("<1 min");
+    expect(formatRemaining(1)).toBe("<1 min");
+  });
+});
+
+describe("durationLabel", () => {
+  it("writes every length of time the same way", () => {
+    expect(durationLabel(0.5)).toBe("0.5 s");
+    expect(durationLabel(30)).toBe("30 s");
+    expect(durationLabel(90)).toBe("1 min 30 s");
+    expect(durationLabel(300)).toBe("5 min");
+    expect(durationLabel(36_000)).toBe("10 h");
+    expect(durationLabel(5400)).toBe("1 h 30 min");
+  });
+});
+
+describe("wording", () => {
+  it("names settings, never protocol fields", () => {
+    expect(fieldLabel("record_resolution")).toBe("Video resolution");
+    expect(fieldLabel("gamma_mode")).toBe("Filter");
+    expect(fieldLabel("still_exposure")).toBe("Exposure");
+    expect(fieldLabel("something_new")).toBe("Something new");
+  });
+
+  it("says what happened to a setting", () => {
+    expect(messageFor("gamma_mode", "rejected")).toBe("The camera did not accept the new Filter.");
+    expect(messageFor("record_resolution", "differs", "RES_3840_2160P30")).toBe(
+      "The camera kept Video resolution at 4K 30.",
+    );
+    expect(messageFor("gamma_mode", "assumed")).toBe("The camera did not confirm Filter.");
+  });
+
+  it("names a value the way its control does", () => {
+    expect(valueLabel("white_balance_value", "5000")).toBe("5000 K");
+    expect(valueLabel("white_balance_value", "0")).toBe("Auto");
+    expect(valueLabel("photo_resolution", "PHOTO_UHD_4_3")).toBe("4:3 UHD");
+    expect(kelvinLabel(2000)).toBe("2000 K");
+  });
+});
+
+describe("zoom limits", () => {
+  it("stops at 12x before firmware 1.1.8", () => {
+    expect(zoomMaxFor("1.0.238")).toBe(12);
+    expect(zoomMaxFor("1.1.7")).toBe(12);
+    expect(zoomMaxFor("1.1.8")).toBe(15);
+    expect(zoomMaxFor("v1.1.15")).toBe(15);
+    expect(zoomMaxFor("2.0")).toBe(15);
+    expect(zoomMaxFor(undefined)).toBe(15);
+  });
+
+  it("ends the marks and the dial on the limit", () => {
+    expect(zoomMarksFor(1, 12).map((mark) => mark.zoom)).toEqual([1, 2, 3, 6, 12]);
+    expect(zoomMarksFor(1.5, 12).map((mark) => mark.label)).toEqual(["4.5", "9", "13.5", "18"]);
+    expect(zoomForFraction(1, 1, 12)).toBe(12);
+    expect(zoomFraction(12, 1, 12)).toBe(1);
   });
 });

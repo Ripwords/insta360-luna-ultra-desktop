@@ -8,10 +8,12 @@ import MediaPreview from "~/components/MediaPreview.vue";
 import VideoThumb from "~/components/VideoThumb.vue";
 import WatermarkCanvas from "~/components/WatermarkCanvas.vue";
 import WebcamPanel from "~/components/WebcamPanel.vue";
+import WebcamSwitch from "~/components/WebcamSwitch.vue";
 import { setCameraQueueHeld } from "~/utils/cameraQueue";
 import { resetCameraTransport, setCameraTransport } from "~/utils/transport";
 import { makeFakeTransport } from "../helpers/fakeTransport";
-import { makeMediaItem } from "../helpers/media";
+import type { DownloadEntry, WebcamStatus } from "~/types/media";
+import { makeDownloadEntry, makeMediaItem } from "../helpers/media";
 
 const PAUSED = '[aria-label="Paused while webcam mode is on"]';
 
@@ -101,28 +103,119 @@ describe("camera traffic while webcam mode holds the queue", () => {
   });
 });
 
+const TOGGLE = 'button[aria-label="Webcam mode"]';
+
 describe("WebcamPanel", () => {
+  let mounted: { unmount(): void } | undefined;
+
+  async function mountPanel() {
+    const panel = await mountSuspended(
+      defineComponent({ render: () => h(UApp, () => [h(WebcamSwitch), h(WebcamPanel)]) }),
+    );
+    mounted = panel;
+    return panel;
+  }
+
   afterEach(() => {
+    mounted?.unmount();
+    setCameraQueueHeld(false);
     resetCameraTransport();
-    clearNuxtState(["webcam-enabled", "webcam-status", "webcam-error"], { reset: true });
+    document.body.innerHTML = "";
+    clearNuxtState(undefined, { reset: true });
   });
 
-  it("explains the OBS setup inline instead of linking out", async () => {
+  it("turns webcam mode on and off from one icon that says which it is", async () => {
+    const transport = makeFakeTransport();
+    setCameraTransport(transport);
+    const panel = await mountPanel();
+    const toggle = panel.get(TOGGLE);
+    expect(toggle.text()).toBe("");
+    expect(toggle.attributes("aria-pressed")).toBe("false");
+
+    await toggle.trigger("click");
+    expect(toggle.attributes("aria-pressed")).toBe("true");
+    expect(transport.webcamStart).toHaveBeenCalledTimes(1);
+
+    await toggle.trigger("click");
+    expect(toggle.attributes("aria-pressed")).toBe("false");
+    expect(transport.webcamStop).toHaveBeenCalled();
+  });
+
+  it("does nothing while webcam mode is still stopping", async () => {
+    const transport = makeFakeTransport();
+    setCameraTransport(transport);
+    const panel = await mountPanel();
+    useState<string | null>("webcam-stop").value = "stopping";
+    await nextTick();
+    const toggle = panel.get(TOGGLE);
+    expect(toggle.attributes("aria-disabled")).toBe("true");
+    await toggle.trigger("click");
+    expect(transport.webcamStart).not.toHaveBeenCalled();
+  });
+
+  it("explains the OBS setup in the app instead of linking out", async () => {
     setCameraTransport(makeFakeTransport());
     useState<boolean>("webcam-enabled").value = true;
-    const panel = await mountSuspended(WebcamPanel);
+    const panel = await mountPanel();
 
     expect(panel.find("a").exists()).toBe(false);
     const toggle = panel.findAll("button").find((b) => b.text().includes("Set up OBS"));
     expect(toggle).toBeDefined();
     await toggle!.trigger("click");
     await vi.dynamicImportSettled();
+    await nextTick();
 
-    const text = panel.text();
+    const text = document.body.querySelector('[role="dialog"]')?.textContent ?? "";
     expect(text).toContain("choose Browser");
     expect(text).toContain("into URL");
     expect(text).not.toContain("Media Source");
     expect(text).toContain("Start Virtual Camera");
+  });
+
+  it("says to wait for the downloads and links to them", async () => {
+    setCameraTransport(makeFakeTransport());
+    useState<DownloadEntry[]>("download-queue").value = [makeDownloadEntry({ id: "a" })];
+    const panel = await mountPanel();
+    await panel.find(TOGGLE).trigger("click");
+    await nextTick();
+    expect(panel.text()).toContain("once your downloads are done");
+    expect(panel.find('a[href="/downloads"]').exists()).toBe(true);
+
+    useState<DownloadEntry[]>("download-queue").value = [];
+    await nextTick();
+    expect(panel.find('a[href="/downloads"]').exists()).toBe(false);
+  });
+
+  it("claims a viewer only when something is receiving the picture", async () => {
+    setCameraTransport(makeFakeTransport());
+    useState<boolean>("webcam-enabled").value = true;
+    const status = useState<WebcamStatus | null>("webcam-status");
+    const streaming: WebcamStatus = {
+      state: "streaming",
+      url: "http://127.0.0.1:1/webcam.ts",
+      codec: "H.264",
+      width: 1920,
+      height: 1080,
+      clients: 0,
+      secondsSinceFrame: 0,
+    };
+    status.value = streaming;
+    const panel = await mountPanel();
+    expect(panel.find('[role="status"]').text()).toContain("Ready for OBS");
+    status.value = { ...streaming, clients: 1 };
+    await nextTick();
+    expect(panel.find('[role="status"]').text()).toContain("being received");
+  });
+
+  it("offers another try when the stop is not certain", async () => {
+    const transport = makeFakeTransport();
+    setCameraTransport(transport);
+    const panel = await mountPanel();
+    useState<string | null>("webcam-stop").value = "uncertain";
+    await nextTick();
+    const again = panel.findAll("button").find((b) => b.text().includes("Try again"));
+    await again!.trigger("click");
+    expect(transport.webcamStop).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -138,8 +231,12 @@ describe("Camera nav item", () => {
     const shell = await mountSuspended(
       defineComponent({ render: () => h(UApp, () => h(AppShell)) }),
     );
-    const indicator = () =>
-      shell.find('nav a[href="/camera"] [aria-label="Webcam mode on"]').exists();
+    // The sidebar starts collapsed: a dot on the icon, and the state in the link's name.
+    const indicator = () => {
+      const link = shell.find('nav a[href="/camera"]');
+      const dot = link.find('[data-slot="linkLeadingChip"] [data-slot="base"]').exists();
+      return dot && link.attributes("aria-label") === "Camera, webcam mode on";
+    };
     expect(indicator()).toBe(false);
 
     useState<boolean>("webcam-enabled").value = true;

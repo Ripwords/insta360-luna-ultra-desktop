@@ -6,7 +6,9 @@
  * 1.6 seconds. Decoding that yields exactly the wheel the phone app shows.
  */
 
+import { CONTROL_SECTIONS } from "~/utils/cameraControls";
 import { enumNames } from "~/utils/lunaProto";
+import type { WriteOutcome } from "~/composables/useCameraSettings";
 
 export const SHUTTER_SPEED_ENUM = "insta360.messages.PhotographyOptions.ShutterSpeed";
 
@@ -28,7 +30,7 @@ export function shutterLabel(name: string): string {
   const [numerator, denominator, ...rest] = body.split("D");
   if (rest.length > 0 || !numerator || !NUMERIC.test(numerator)) return name;
 
-  if (denominator === undefined) return `${decimal(numerator)}s`;
+  if (denominator === undefined) return `${decimal(numerator)} s`;
   if (!NUMERIC.test(denominator)) return name;
   return `${decimal(numerator)}/${decimal(denominator)}`;
 }
@@ -64,11 +66,11 @@ const FRIENDLY_LABELS: Record<string, string> = {
   COLOR_MODE_HDR: "Dolby Vision",
   // white balance presets
   WB_AUTO: "Auto",
-  WB_2700K: "2700K",
-  WB_4000K: "4000K",
-  WB_5000K: "5000K",
-  WB_6500K: "6500K",
-  WB_7500K: "7500K",
+  WB_2700K: "2700 K",
+  WB_4000K: "4000 K",
+  WB_5000K: "5000 K",
+  WB_6500K: "6500 K",
+  WB_7500K: "7500 K",
   // gamma_mode — the camera's "Filter" picker: three Leica colour profiles and
   // six cinematic looks, named as the camera names them
   FILTER_NONE: "Original",
@@ -131,6 +133,110 @@ export function shutterNameForSeconds(seconds: number): string {
 /** The camera treats ISO 0 as automatic. */
 export const isoLabel = (value: number): string => (value === 0 ? "Auto" : String(value));
 
+/** `5000 K`, and Auto for the zero the camera uses to mean it. */
+export const kelvinLabel = (kelvin: number): string => (kelvin === 0 ? "Auto" : `${kelvin} K`);
+
+/** `30 s`, `1 min 30 s`, `10 h`. Every length of time in the app reads like this. */
+export function durationLabel(seconds: number): string {
+  if (seconds < 60) return `${Math.round(seconds * 10) / 10} s`;
+  const whole = Math.round(seconds);
+  const parts: [number, string][] = [
+    [Math.floor(whole / 3600), "h"],
+    [Math.floor((whole % 3600) / 60), "min"],
+    [whole % 60, "s"],
+  ];
+  return parts
+    .filter(([count]) => count > 0)
+    .map(([count, unit]) => `${count} ${unit}`)
+    .join(" ");
+}
+
+/** Recording time left, to the minute. */
+export const formatRemaining = (seconds: number): string =>
+  seconds < 60 ? "<1 min" : durationLabel(Math.round(seconds / 60) * 60);
+
+/** Photo sizes in the official app's order. */
+export const PHOTO_SIZES: WheelStep[] = [
+  { value: "PHOTO_UHD_4_3", label: "4:3 UHD" },
+  { value: "PHOTO_4_3", label: "4:3" },
+  { value: "PHOTO_3_4", label: "3:4" },
+  { value: "PHOTO_16_9", label: "16:9" },
+  { value: "PHOTO_9_16", label: "9:16" },
+  { value: "PHOTO_1_1", label: "1:1" },
+];
+
+/** The second number the camera wants beside each photo size. 16:9 is zero. */
+export const PHOTO_SIZE_IDS: Record<string, number> = {
+  PHOTO_1_1: 1,
+  PHOTO_9_16: 2,
+  PHOTO_4_3: 4,
+  PHOTO_3_4: 6,
+};
+
+const CONTROLS = new Map(
+  CONTROL_SECTIONS.flatMap((section) => section.controls).map((control) => [
+    control.field,
+    control,
+  ]),
+);
+
+/** Names for the settings the panel does not list itself. */
+const FIELD_LABELS: Record<string, string> = {
+  video_exposure: "Exposure",
+  still_exposure: "Exposure",
+  exposure_bias: "Exposure compensation",
+  white_balance_value: "White balance",
+  zoom_scale: "Zoom",
+  pano_aspect: "Pano aspect",
+  live_photo: "Live Photo",
+  raw_capture_type: "File type",
+  timelapse_interval: "Timelapse interval",
+  timelapse_duration: "Timelapse duration",
+  gimbal_dir_mode: "Gimbal mode",
+  gimbal_speed: "Gimbal speed",
+};
+
+/** What a setting is called on screen. */
+export function fieldLabel(field: string): string {
+  const known = FIELD_LABELS[field] ?? CONTROLS.get(field)?.label;
+  if (known) return known;
+  const words = field.replace(/_/g, " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** A value the camera read back, named the way its control names it. */
+export function valueLabel(field: string, value: string): string {
+  if (field === "white_balance_value") return kelvinLabel(Number(value));
+  if (field === "record_resolution") return resolutionLabel(value);
+  if (field === "zoom_scale") return zoomLabel(Number(value));
+  if (field === "timelapse_interval") return durationLabel(Number(value) / 1000);
+  if (field === "timelapse_duration") {
+    return Number(value) === 0 ? "No limit" : durationLabel(Number(value));
+  }
+  const listed =
+    PHOTO_SIZES.find((size) => size.value === value) ??
+    CONTROLS.get(field)?.steps?.find((step) => String(step.value) === value);
+  return listed?.label ?? optionLabel(value);
+}
+
+/** What became of a change, in a sentence. `actual` is what the camera read back. */
+export function messageFor(field: string, outcome: WriteOutcome, actual?: string): string {
+  const label = fieldLabel(field);
+  switch (outcome) {
+    case "applied":
+      return `The camera confirmed ${label}.`;
+    case "differs":
+      // Structured values have no short form worth reading out
+      return actual === undefined || actual.startsWith("{")
+        ? `The camera chose a different ${label}.`
+        : `The camera kept ${label} at ${valueLabel(field, actual)}.`;
+    case "assumed":
+      return `The camera did not confirm ${label}.`;
+    case "rejected":
+      return `The camera did not accept the new ${label}.`;
+  }
+}
+
 export const ISO_STEPS = [0, 100, 200, 400, 800, 1600, 3200, 6400];
 
 export const isoSteps = (): WheelStep[] =>
@@ -150,19 +256,31 @@ export const isoSteps = (): WheelStep[] =>
 export const ZOOM_MIN = 1;
 export const ZOOM_MAX = 15;
 
-const ZOOM_RANGE = Math.log(ZOOM_MAX / ZOOM_MIN);
+/** Before firmware 1.1.8 the camera stopped at 12x. */
+const OLD_ZOOM_MAX = 12;
+const FULL_ZOOM_FIRMWARE = [1, 1, 8];
+
+/** The longest zoom this firmware takes. An unread version gets the full range. */
+export function zoomMaxFor(firmware: string | undefined): number {
+  const version = /(\d+)\.(\d+)(?:\.(\d+))?/.exec(firmware ?? "");
+  if (!version) return ZOOM_MAX;
+  const parts = version.slice(1).map((part) => Number(part ?? 0));
+  const differs = FULL_ZOOM_FIRMWARE.findIndex((want, i) => parts[i] !== want);
+  if (differs < 0) return ZOOM_MAX;
+  return parts[differs]! > FULL_ZOOM_FIRMWARE[differs]! ? ZOOM_MAX : OLD_ZOOM_MAX;
+}
 
 const clamp = (value: number, low: number, high: number): number =>
   Math.min(high, Math.max(low, value));
 
 /** Where along the dial (0 at the wide end, 1 at the long end) a zoom sits. */
-export const zoomFraction = (scale: number): number =>
-  clamp(Math.log(clamp(scale, ZOOM_MIN, ZOOM_MAX) / ZOOM_MIN) / ZOOM_RANGE, 0, 1);
+export const zoomFraction = (scale: number, min = ZOOM_MIN, max = ZOOM_MAX): number =>
+  Math.log(clamp(scale, min, max) / min) / Math.log(max / min);
 
 /** The zoom for a position on the dial, rounded to the 0.1 the label shows. */
-export function zoomForFraction(fraction: number): number {
-  const scale = ZOOM_MIN * Math.exp(clamp(fraction, 0, 1) * ZOOM_RANGE);
-  return Math.round(clamp(scale, ZOOM_MIN, ZOOM_MAX) * 10) / 10;
+export function zoomForFraction(fraction: number, min = ZOOM_MIN, max = ZOOM_MAX): number {
+  const scale = min * (max / min) ** clamp(fraction, 0, 1);
+  return Math.round(clamp(scale, min, max) * 10) / 10;
 }
 
 /**
@@ -171,8 +289,26 @@ export function zoomForFraction(fraction: number): number {
  */
 export const zoomLabel = (scale: number): string => `${Math.round(scale * 10) / 10}x`;
 
-/** Marked stops on the dial. Everything between them is a plain tick. */
-export const ZOOM_MARKS = [1, 2, 3, 5, 8, 15];
+/** Marked stops on the dial, as the official app has them. The rest are plain ticks. */
+export const ZOOM_MARKS = [1, 2, 3, 6, 15];
+
+/**
+ * With the telephoto converter on, the official app starts at the 3x lens the
+ * converter sits on, and shows what the pair adds up to: 4.5x to 22.5x.
+ */
+const TELE_ZOOM_MARKS = [3, 6, 9, 12, 15];
+
+export const zoomMinFor = (lensScale: number): number =>
+  lensScale > 1 ? TELE_ZOOM_MARKS[0]! : ZOOM_MIN;
+
+/** `zoom` is what the camera is told; `label` is what the picture amounts to. */
+export const zoomMarksFor = (
+  lensScale: number,
+  max = ZOOM_MAX,
+): { zoom: number; label: string }[] =>
+  [...(lensScale > 1 ? TELE_ZOOM_MARKS : ZOOM_MARKS).filter((zoom) => zoom < max), max].map(
+    (zoom) => ({ zoom, label: String(Math.round(zoom * lensScale * 10) / 10) }),
+  );
 
 /**
  * Resolutions, split into the three things you actually choose between.
@@ -195,8 +331,9 @@ export interface ResolutionParts {
 /** Every frame size this camera has been seen to use, keyed by dimensions. */
 const FRAME_SIZES: Record<string, { size: string; aspect: string }> = {
   "7680x4320": { size: "8K", aspect: "16:9" },
-  "7680x3264": { size: "8K", aspect: "2.35:1" },
+  "7680x3268": { size: "8K", aspect: "2.35:1" },
   "3840x2160": { size: "4K", aspect: "16:9" },
+  "2160x3840": { size: "4K", aspect: "9:16" },
   "3840x1632": { size: "4K", aspect: "2.35:1" },
   "3072x3072": { size: "3K", aspect: "1:1" },
   "1728x3072": { size: "3K", aspect: "9:16" },

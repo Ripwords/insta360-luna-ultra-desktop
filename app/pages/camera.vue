@@ -1,12 +1,34 @@
 <script setup lang="ts">
-import { optionLabel } from "~/utils/cameraLabels";
+import { formatRemaining } from "~/utils/cameraLabels";
 import { FEATURES } from "~/utils/features";
 
-const { isConnected } = useCamera();
-const { device, settings, loading, error, load } = useCameraSettings();
-const { active, starting, error: liveError, diagnostics, start, stop } = useLiveView();
+const { isConnected, disconnect } = useCamera();
+useCameraSearch();
+
+/**
+ * Outlives the connection by the length of the transition: unmounting it at
+ * the start would take the 3D Luna away before it could move.
+ */
+const connectMounted = ref(!isConnected.value);
+watch(isConnected, (connected) => {
+  if (!connected) connectMounted.value = true;
+});
+const { settings, loading, reload } = useCameraSettings();
+const {
+  active,
+  starting,
+  stalled,
+  hasFrame,
+  error: liveError,
+  diagnostics,
+  start,
+  stop,
+  retry,
+} = useLiveView();
 const { recording, elapsedLabel } = useCameraCapture();
+const { battery, storage } = useCameraTelemetry();
 const { enabled: webcamOn } = useWebcam();
+const { ready: gimbalReady } = useGimbal();
 // Scrolling over the picture is the desktop way to zoom; the dial is a readout
 // you can also drag. Both drive the same gesture state.
 const { onWheel } = useCameraZoom();
@@ -42,77 +64,56 @@ onBeforeRouteLeave(async () => {
   await stop();
 });
 
-const battery = computed(() => {
-  const status = device.value.battery_status as Record<string, unknown> | undefined;
-  return typeof status?.battery_level === "number" ? status.battery_level : null;
-});
-
-const batteryClass = computed(() => {
-  if (battery.value === null) return "";
-  if (battery.value <= 20) return "text-red-400";
-  if (battery.value <= 40) return "text-amber-300";
-  return "";
-});
-
-const storage = computed(() => {
-  const state = device.value.storage_state as Record<string, unknown> | undefined;
-  if (typeof state?.free_space !== "number") return null;
-  return state.free_space / 1e9;
-});
+/** On its way: asked for, or accepted without a picture so far. */
+const waiting = computed(
+  () => starting.value || (active.value && !hasFrame.value && !stalled.value),
+);
 
 /** The camera reports remaining recording time in seconds. */
 const remaining = computed(() => {
   const seconds = settings.value.remaining_time;
-  if (typeof seconds !== "number" || seconds <= 0) return null;
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.round((seconds % 3600) / 60);
-  return hours > 0 ? `${hours}h${minutes}m` : `${minutes}m`;
+  if (typeof seconds !== "number") return null;
+  return seconds > 0 ? formatRemaining(seconds) : "0 min";
 });
 
-/**
- * RES_3840_2160P30 reads as "3840×2160 · 30p" — the way a camera prints it,
- * rather than the enum name with its underscores swapped for spaces.
- */
-const resolution = computed(() => {
-  const raw = settings.value.record_resolution;
-  if (!raw) return null;
-  const match = /^RES_(\d+)_(\d+)P(\d+)$/.exec(String(raw));
-  if (!match) return String(raw).replace("RES_", "").replace(/_/g, " ");
-  return `${match[1]}×${match[2]} · ${match[3]}p`;
-});
-
-/** The look that is being baked into the recording, worth knowing at a glance. */
-const activeFilter = computed(() => {
-  const filter = settings.value.gamma_mode;
-  if (!filter || String(filter) === "FILTER_NONE") return null;
-  return optionLabel(String(filter));
-});
-
-const colorMode = computed(() =>
-  settings.value.color_mode ? optionLabel(String(settings.value.color_mode)) : null,
+const learned = useFocusLearned();
+const hint = computed(
+  () => hasFrame.value && gimbalReady.value && !recording.value && !learned.value,
 );
-
-/** One quiet line at the top of the stage, so errors never reflow the layout. */
-const topError = computed(() => liveError.value ?? error.value ?? null);
 </script>
 
 <template>
-  <UDashboardPanel id="camera">
+  <UDashboardPanel id="camera" :ui="{ body: 'p-0 sm:p-0 gap-0 sm:gap-0' }">
     <template #header>
       <UDashboardNavbar title="Camera">
         <template #leading>
           <UDashboardSidebarCollapse />
         </template>
         <template #right>
-          <UButton
-            icon="i-lucide-refresh-cw"
-            color="neutral"
-            variant="ghost"
-            :loading
-            :disabled="!isConnected"
-            aria-label="Reload settings"
-            @click="() => load()"
-          />
+          <WebcamSwitch v-if="isConnected" />
+          <UTooltip v-if="isConnected" text="Disconnect">
+            <UButton
+              icon="i-lucide-unplug"
+              color="neutral"
+              variant="ghost"
+              aria-label="Disconnect camera"
+              @click="disconnect"
+            />
+          </UTooltip>
+          <UTooltip
+            v-if="isConnected"
+            text="Read the settings, timelapse interval and lens from the camera again"
+          >
+            <UButton
+              icon="i-lucide-refresh-cw"
+              color="neutral"
+              variant="ghost"
+              :loading
+              class="max-sm:hidden"
+              aria-label="Reload settings"
+              @click="reload"
+            />
+          </UTooltip>
           <UButton
             v-if="FEATURES.allSettings"
             icon="i-lucide-sliders-horizontal"
@@ -127,159 +128,139 @@ const topError = computed(() => liveError.value ?? error.value ?? null);
     </template>
 
     <template #body>
-      <div
-        v-if="!isConnected"
-        class="flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center"
-      >
-        <UIcon name="i-lucide-video-off" class="size-8 text-dimmed" />
-        <div class="space-y-1">
-          <p class="font-medium text-highlighted">No camera connected</p>
-          <p class="max-w-sm text-sm text-muted">
-            Join the Luna Ultra's Wi-Fi network and connect, and the viewfinder starts here.
-          </p>
-        </div>
-        <UButton label="Connect" icon="i-lucide-plug" to="/" />
-      </div>
+      <div class="relative min-h-0 flex-1 overflow-hidden">
+        <Transition name="connect" :duration="1000" @after-leave="connectMounted = !isConnected">
+          <CameraConnect v-if="connectMounted" v-show="!isConnected" class="absolute inset-0" />
+        </Transition>
+        <Transition name="viewfinder" :duration="{ enter: 1300, leave: 700 }">
+          <div v-if="isConnected" class="absolute inset-0 z-10 flex flex-col overflow-y-auto">
+            <WebcamPanel />
 
-      <div v-else class="flex min-h-0 flex-1 flex-col gap-3">
-        <!-- Viewfinder: the hero. Everything else floats over it. -->
-        <div
-          class="relative min-h-0 flex-1 select-none overflow-hidden rounded-2xl bg-black"
-          @wheel="onWheel"
-        >
-          <LiveView class="absolute inset-0" />
-
-          <!-- Starting / stopped state, centred over the black stage -->
-          <div
-            v-if="!active"
-            class="absolute inset-0 flex flex-col items-center justify-center gap-3 text-white/60"
-          >
-            <template v-if="webcamOn">
-              <UIcon name="i-lucide-cast" class="size-6" />
-              <span class="max-w-xs text-center text-sm">
-                Webcam mode is on, so the preview is paused. OBS shows the picture.
-              </span>
-            </template>
-            <template v-else-if="starting">
-              <UIcon name="i-lucide-loader-circle" class="size-6 animate-spin" />
-              <span class="text-sm">Starting preview…</span>
-            </template>
-            <UButton
-              v-else
-              icon="i-lucide-play"
-              color="neutral"
-              variant="subtle"
-              label="Start preview"
-              @click="start"
-            />
-          </div>
-
-          <!-- Drag anywhere on the picture to pan and tilt; controls above it win -->
-          <CameraGimbalStick />
-
-          <!--
-            Frame marks. A viewfinder shows you the bounds of what it is
-            recording, and the brackets are how every camera says it. They also
-            give the black stage a job when the preview has not started.
-          -->
-          <div class="pointer-events-none absolute inset-4 z-10">
-            <span class="absolute left-0 top-0 size-5 border-l border-t border-white/25" />
-            <span class="absolute right-0 top-0 size-5 border-r border-t border-white/25" />
-            <span class="absolute bottom-0 left-0 size-5 border-b border-l border-white/25" />
-            <span class="absolute bottom-0 right-0 size-5 border-b border-r border-white/25" />
-          </div>
-
-          <!--
-            One scrim carries every readout, instead of each getting its own
-            pill. Camera markings are engraved onto the finder, not stuck on it.
-          -->
-          <div
-            class="pointer-events-none absolute inset-x-0 top-0 z-10 bg-gradient-to-b from-black/70 via-black/30 to-transparent pb-8"
-          >
+            <!--
+          The back of a camera: the picture, with every control beside or under
+          it and none on it. It is black in both themes, as the picture needs.
+        -->
             <div
-              class="flex items-start justify-between gap-4 p-4 pr-14 font-mono text-[11px] text-white/70"
+              class="dark grid min-h-0 scheme-dark flex-1 select-none grid-cols-[3.5rem_minmax(0,1fr)_5.5rem] grid-rows-[auto_minmax(15rem,1fr)_auto] bg-black text-white"
             >
-              <div class="flex items-center gap-3">
-                <!--
-                  Red appears exactly once in this interface, and it means
-                  recording. Anything else wearing it would dilute the one
-                  signal you must never misread.
-                -->
-                <span v-if="recording" class="flex items-center gap-1.5 text-white">
-                  <span class="size-2 rounded-full bg-red-500 motion-safe:animate-pulse" />
-                  <span class="tabular-nums tracking-wider">{{ elapsedLabel }}</span>
+              <div
+                data-readouts
+                data-enter="top"
+                class="col-start-2 flex h-9 items-center justify-between gap-4 whitespace-nowrap text-sm tabular-nums text-white/60"
+              >
+                <div class="flex flex-1 items-center gap-4">
+                  <span v-if="remaining">{{ remaining }} left</span>
+                  <span v-if="storage">{{ (storage.free / 1e9).toFixed(1) }} GB</span>
+                </div>
+                <!-- Red here and on the shutter means recording. Only a low battery is red too. -->
+                <span
+                  v-if="recording"
+                  role="timer"
+                  class="flex items-center gap-2 text-base font-medium text-white"
+                >
+                  <span class="size-2.5 rounded-full bg-red-500 motion-safe:animate-pulse" />
+                  {{ elapsedLabel }}
                 </span>
-                <span v-if="remaining" class="tracking-wider">{{ remaining }} left</span>
-                <span v-if="storage" class="tracking-wider">{{ storage.toFixed(1) }} GB</span>
+                <span v-else-if="hint" class="truncate">
+                  Drag to steer. Double-click to track. Right-click or right-drag to focus.
+                </span>
+                <div class="flex flex-1 justify-end">
+                  <CameraBattery
+                    v-if="battery"
+                    :level="battery.level"
+                    :charging="battery.charging"
+                  />
+                </div>
               </div>
 
-              <!--
-                The readouts keep their single line; the histogram hangs below
-                them on the same right rail, clear of the zoom dial's column.
-              -->
-              <div class="flex flex-col items-end gap-2 text-right">
-                <div class="flex items-center gap-3">
-                  <span v-if="activeFilter" class="tracking-wider text-white">{{
-                    activeFilter
-                  }}</span>
-                  <span v-if="colorMode" class="tracking-wider">{{ colorMode }}</span>
-                  <span v-if="resolution" class="tracking-wider">{{ resolution }}</span>
-                  <span
-                    v-if="battery !== null"
-                    class="flex items-center gap-1 tabular-nums tracking-wider"
-                    :class="batteryClass"
-                  >
-                    <UIcon name="i-lucide-battery" class="size-3.5" />
-                    {{ battery }}%
-                  </span>
+              <div
+                data-enter="left"
+                class="relative z-20 col-start-1 row-start-2 flex items-center justify-center"
+              >
+                <CameraGimbalRail />
+              </div>
+
+              <div
+                class="relative col-start-2 row-start-2 min-w-0 [container-type:size]"
+                @wheel="onWheel"
+              >
+                <!-- Where the picture will be, until there is one -->
+                <div
+                  v-if="!hasFrame"
+                  class="absolute inset-0 m-auto aspect-video w-[min(100cqw,177.78cqh)] bg-neutral-900"
+                />
+                <LiveView class="absolute inset-0" />
+                <CameraGuides />
+                <CameraGimbalStick />
+                <CameraTrackOverlay />
+
+                <!-- No picture: why, and the one thing to do about it -->
+                <div
+                  v-if="!hasFrame"
+                  class="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 px-20 text-center text-sm text-white/80 *:pointer-events-auto"
+                  :class="stalled ? 'bg-black/70' : ''"
+                >
+                  <template v-if="webcamOn && !active">
+                    <UIcon name="i-lucide-cast" class="size-6" />
+                    <p class="max-w-xs">
+                      Webcam mode is on, so the preview is paused. OBS can show the picture.
+                    </p>
+                  </template>
+                  <template v-else-if="waiting">
+                    <UIcon name="i-lucide-loader-circle" class="size-6 motion-safe:animate-spin" />
+                    <p role="status">Starting preview…</p>
+                    <UButton
+                      color="neutral"
+                      variant="subtle"
+                      size="md"
+                      label="Cancel"
+                      @click="() => stop()"
+                    />
+                  </template>
+                  <template v-else>
+                    <p v-if="liveError" role="status" class="max-w-sm text-white">
+                      {{ liveError }}
+                    </p>
+                    <UButton
+                      :icon="liveError ? 'i-lucide-rotate-cw' : 'i-lucide-play'"
+                      color="neutral"
+                      variant="subtle"
+                      size="md"
+                      :label="liveError ? 'Retry' : 'Start preview'"
+                      @click="() => (liveError ? retry() : start())"
+                    />
+                  </template>
                 </div>
 
-                <CameraHistogram />
+                <div
+                  class="pointer-events-none absolute inset-x-0 top-3 z-20 flex justify-center px-4"
+                >
+                  <CameraStatusArea />
+                </div>
               </div>
+
+              <div
+                data-enter="right"
+                class="relative z-20 col-start-3 row-start-2 flex min-h-0 flex-col items-center justify-center gap-5 py-3"
+                @wheel="onWheel"
+              >
+                <CameraZoomDial class="max-h-80" />
+                <div class="flex flex-col items-center gap-1">
+                  <CameraGuideMenu />
+                  <CameraLensMenu />
+                </div>
+              </div>
+
+              <CameraCaptureBar
+                data-enter="bottom"
+                class="col-span-2 col-start-2 row-start-3 pb-4 pt-3"
+              >
+                <CameraProBar />
+                <template #meter><CameraHistogram /></template>
+              </CameraCaptureBar>
             </div>
           </div>
-
-          <!--
-            The zoom dial hugs the right edge, clear of the readout rail above
-            and the pro bar below, so a drag never lands on another control.
-          -->
-          <div class="absolute inset-y-20 right-2 z-20 flex items-center">
-            <CameraZoomDial />
-          </div>
-
-          <!--
-            The gimbal's buttons mirror the zoom dial down the left edge. Its
-            steering is a drag on the picture itself (CameraGimbalStick).
-          -->
-          <div class="absolute inset-y-20 left-2 z-20 flex items-center">
-            <CameraGimbalRail />
-          </div>
-
-          <!-- Errors sit below the readout rail, so neither ever moves -->
-          <div v-if="topError" class="absolute inset-x-0 top-14 z-20 flex justify-center px-4">
-            <span
-              class="flex items-center gap-1.5 rounded-lg bg-warning/90 px-3 py-1.5 text-xs text-white shadow-lg backdrop-blur-md"
-            >
-              <UIcon name="i-lucide-triangle-alert" class="size-3.5 shrink-0" />
-              {{ topError }}
-            </span>
-          </div>
-
-          <!--
-            Quick exposure bar + gear, along the bottom of the viewfinder. Above
-            the side rails, so its pickers open over them rather than under.
-          -->
-          <div
-            class="absolute inset-x-0 bottom-0 z-30 bg-gradient-to-t from-black/70 via-black/40 to-transparent p-2 pr-12 pt-10"
-          >
-            <CameraProBar @open-settings="settingsOpen = true" />
-          </div>
-        </div>
-
-        <!-- Mode strip + shutter -->
-        <CameraCaptureBar />
-
-        <WebcamPanel />
+        </Transition>
       </div>
 
       <!-- Portals to the document body, so it lives here without disturbing the panel slots -->
@@ -293,7 +274,7 @@ const topError = computed(() => liveError.value ?? error.value ?? null);
 
           <details v-if="diagnostics.length > 0" class="mt-8 text-sm">
             <summary class="cursor-pointer text-muted">Live view diagnostics</summary>
-            <pre class="mt-2 overflow-x-auto rounded bg-elevated p-3 text-xs">{{
+            <pre class="mt-2 overflow-x-auto rounded bg-elevated p-3 text-sm">{{
               diagnostics.join("\n")
             }}</pre>
           </details>
@@ -302,3 +283,96 @@ const topError = computed(() => liveError.value ?? error.value ?? null);
     </template>
   </UDashboardPanel>
 </template>
+
+<style scoped>
+/*
+ * Connecting steps into the lens: the Luna comes closer while an iris opens
+ * from it onto the viewfinder, then the controls slide in from their edges.
+ * Disconnecting closes the iris back onto the camera.
+ */
+.viewfinder-enter-active,
+.viewfinder-leave-active {
+  --iris: 50% 20%;
+  overflow: hidden;
+  pointer-events: none;
+  will-change: clip-path;
+}
+@media (min-width: 48rem) {
+  .viewfinder-enter-active,
+  .viewfinder-leave-active {
+    --iris: 75% 50%;
+  }
+}
+.viewfinder-enter-active {
+  transition: clip-path 900ms cubic-bezier(0.7, 0, 0.2, 1) 150ms;
+}
+.viewfinder-leave-active {
+  transition: clip-path 650ms cubic-bezier(0.7, 0, 0.2, 1);
+}
+.viewfinder-enter-from,
+.viewfinder-leave-to {
+  clip-path: circle(0% at var(--iris));
+}
+.viewfinder-enter-to,
+.viewfinder-leave-from {
+  clip-path: circle(150% at var(--iris));
+}
+
+.viewfinder-enter-active [data-enter] {
+  transition:
+    transform 550ms cubic-bezier(0.2, 0.8, 0.2, 1) 700ms,
+    opacity 400ms ease-out 700ms;
+}
+.viewfinder-enter-from [data-enter] {
+  opacity: 0;
+}
+.viewfinder-enter-from [data-enter="top"] {
+  transform: translateY(-1rem);
+}
+.viewfinder-enter-from [data-enter="left"] {
+  transform: translateX(-2rem);
+}
+.viewfinder-enter-from [data-enter="right"] {
+  transform: translateX(2rem);
+}
+.viewfinder-enter-from [data-enter="bottom"] {
+  transform: translateY(2rem);
+}
+
+.connect-enter-active :deep([data-connect-model]),
+.connect-leave-active :deep([data-connect-model]) {
+  transition: transform 1000ms cubic-bezier(0.7, 0, 0.2, 1);
+}
+.connect-enter-from :deep([data-connect-model]),
+.connect-leave-to :deep([data-connect-model]) {
+  transform: scale(1.8);
+}
+.connect-enter-active :deep([data-connect-text]) {
+  transition: opacity 400ms ease-out 450ms;
+}
+.connect-leave-active :deep([data-connect-text]) {
+  transition: opacity 250ms ease-in 250ms;
+}
+.connect-enter-from :deep([data-connect-text]),
+.connect-leave-to :deep([data-connect-text]) {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .viewfinder-enter-active,
+  .viewfinder-leave-active {
+    clip-path: none;
+    transition: opacity 200ms linear;
+  }
+  .viewfinder-enter-from,
+  .viewfinder-leave-to {
+    opacity: 0;
+  }
+  .viewfinder-enter-active [data-enter],
+  .connect-enter-active :deep([data-connect-model]),
+  .connect-leave-active :deep([data-connect-model]) {
+    transform: none;
+    transition: none;
+  }
+}
+</style>

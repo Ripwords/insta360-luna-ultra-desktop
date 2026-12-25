@@ -47,6 +47,11 @@ export const MSG = {
   StartCapture: "insta360.messages.StartCapture",
   StopCapture: "insta360.messages.StopCapture",
   TakePicture: "insta360.messages.TakePicture",
+  BatteryStatus: "insta360.messages.BatteryStatus",
+  GetTimelapseOptions: "insta360.messages.GetTimelapseOptions",
+  GetTimelapseOptionsResp: "insta360.messages.GetTimelapseOptionsResp",
+  SetTimelapseOptions: "insta360.messages.SetTimelapseOptions",
+  StartTimelapse: "insta360.messages.StartTimelapse",
 } as const;
 
 export const OPTION_TYPE = "insta360.messages.OptionType";
@@ -121,9 +126,17 @@ export function isDefaultValue(messageName: string, field: string, value: ProtoV
   return isDefault(spec, value);
 }
 
-function encodeField(number: number, spec: FieldSpec, value: ProtoValue): number[] {
+function encodeField(
+  number: number,
+  spec: FieldSpec,
+  value: ProtoValue,
+  explicitIn: ReadonlySet<string>,
+): number[] {
   if (spec.type === "message") {
-    return encodeLengthDelimited(number, encodeMessage(spec.ref ?? "", value as ProtoObject));
+    return encodeLengthDelimited(
+      number,
+      encodeMessage(spec.ref ?? "", value as ProtoObject, explicitIn),
+    );
   }
   if (spec.type === "string") {
     return encodeLengthDelimited(number, new TextEncoder().encode(String(value)));
@@ -147,7 +160,19 @@ function encodeField(number: number, spec: FieldSpec, value: ProtoValue): number
   throw new Error(`cannot encode ${spec.name}: unsupported type ${spec.type}`);
 }
 
-export function encodeMessage(messageName: string, value: ProtoObject): Uint8Array {
+const NONE: ReadonlySet<string> = new Set();
+
+/**
+ * `explicitIn` names the messages whose zeros must still be written. The
+ * camera takes some settings back to their zero value only when it is spelled
+ * out, as the official app does; leaving it off keeps writes minimal.
+ */
+export function encodeMessage(
+  messageName: string,
+  value: ProtoObject,
+  explicitIn: ReadonlySet<string> = NONE,
+): Uint8Array {
+  const explicit = explicitIn.has(messageName);
   const fields = fieldsOf(messageName);
   const byName = new Map(
     Object.entries(fields).map(([number, spec]) => [spec.name, { number, spec }]),
@@ -164,8 +189,8 @@ export function encodeMessage(messageName: string, value: ProtoObject): Uint8Arr
     // requests use, and packed encoding was never observed from it.
     const items = entry.spec.repeated && Array.isArray(raw) ? raw : [raw];
     for (const item of items) {
-      if (!entry.spec.repeated && isDefault(entry.spec, item)) continue;
-      parts.push(encodeField(number, entry.spec, item));
+      if (!explicit && !entry.spec.repeated && isDefault(entry.spec, item)) continue;
+      parts.push(encodeField(number, entry.spec, item, explicitIn));
     }
   }
   return concatBytes(parts);

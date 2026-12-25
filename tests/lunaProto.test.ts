@@ -6,6 +6,7 @@ import {
   enumNames,
   enumValue,
   isDefaultValue,
+  type ProtoObject,
 } from "~/utils/lunaProto";
 
 const hex = (s: string) => new Uint8Array(s.match(/../g)!.map((b) => parseInt(b, 16)));
@@ -163,8 +164,8 @@ describe("isDefaultValue", () => {
   const PO = MSG.PhotographyOptions;
 
   it("treats a bool false as the default and true as set", () => {
-    expect(isDefaultValue(PO, "metering_enable", false)).toBe(true);
-    expect(isDefaultValue(PO, "metering_enable", true)).toBe(false);
+    expect(isDefaultValue(PO, "metering_mode", "METERING_MATRIX")).toBe(true);
+    expect(isDefaultValue(PO, "metering_mode", "METERING_FACE_PRIORITY")).toBe(false);
   });
 
   it("treats a numeric zero as the default", () => {
@@ -291,41 +292,39 @@ describe("PhotoSubMode, as this firmware numbers it", () => {
 });
 
 /**
- * Photography field 91 is a nested message the extraction has no entry for.
- * Toggling Deep Track on the camera drives its fourth field 2 <-> 5 while the
- * other three hold at 2/2/3, so it tracks the feature.
- *
- * It is NOT a setting. Writing it comes back `differs` — the camera takes the
- * message and reports something else — and the value read on connect did not
- * match what the camera was actually doing. So this is status we cannot yet
- * interpret, and every field here stays a raw number: naming 2 "off" and 5 "on"
- * would assert a direction that has already been wrong once.
+ * Field 91 holds the gimbal's own settings. It was read as Deep Track status
+ * here until captures of the official app showed which control writes each part.
  */
-describe("deep_track, status rather than a setting", () => {
-  it("decodes the nested message without interpreting it", () => {
-    // field 91 (tag 0xda05), 8 bytes: {2, 2, 3, 2}
+describe("gimbal_options", () => {
+  it("names the four settings of a real read-back", () => {
     const decoded = decodeMessage(MSG.PhotographyOptions, hex("da05080802100218032002"));
-    expect(decoded.deep_track).toEqual({
-      unknown_1: 2,
-      unknown_2: 2,
-      unknown_3: 3,
-      state: 2,
+    expect(decoded.gimbal_options).toEqual({
+      gimbal_rc_speed: 2,
+      gimbal_follow_speed: 2,
+      gimbal_track_sensitivity: 3,
+      gimbal_mode: 2,
     });
   });
 
-  it("reports the other observed state as its number too", () => {
-    const decoded = decodeMessage(MSG.PhotographyOptions, hex("da05080802100218032005"));
-    expect((decoded.deep_track as Record<string, unknown>).state).toBe(5);
+  it("writes one setting without touching the others", () => {
+    const bytes = encodeMessage(MSG.PhotographyOptions, { gimbal_options: { gimbal_mode: 3 } });
+    expect(bytes).toEqual(hex("da05022003"));
+  });
+});
+
+describe("explicit defaults", () => {
+  const write = (value: ProtoObject) =>
+    encodeMessage(
+      MSG.SetPhotographyOptions,
+      { option_types: ["CONTRAST"], value },
+      new Set([MSG.PhotographyOptions]),
+    );
+
+  it("writes a zero out when the caller asks for it", () => {
+    expect(write({ contrast: 0 })).not.toEqual(write({}));
   });
 
-  it("names no state, so nothing can render 2 or 5 as a claim about tracking", () => {
-    expect(enumValue("insta360.messages.DeepTrackState", "TRACK_ON")).toBeNull();
-  });
-
-  it("still round-trips, which is what a future read-modify-write would need", () => {
-    const bytes = encodeMessage(MSG.PhotographyOptions, {
-      deep_track: { unknown_1: 2, unknown_2: 2, unknown_3: 3, state: 5 },
-    });
-    expect(bytes).toEqual(hex("da05080802100218032005"));
+  it("still leaves it out by default", () => {
+    expect(encodeMessage(MSG.PhotographyOptions, { contrast: 0 })).toEqual(new Uint8Array(0));
   });
 });

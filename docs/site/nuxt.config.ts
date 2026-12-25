@@ -79,8 +79,8 @@ export default defineNuxtConfig({
       // the layer's `app/pages/index.vue` and this app's own
       // `app/pages/index.vue` *before* this hook runs — only this app's
       // index survives into `pages`, so the loop above never sees the
-      // layer's Connect page and has nothing to rename. Re-add it here,
-      // pointing straight at the layer's file, so `/demo` still resolves.
+      // layer's index, which only redirects to the camera page. `/demo` is
+      // that page itself, so it is added here pointing at the layer's file.
       //
       // No `robots` here unlike the loop above: `layout: "demo"` alone is
       // enough, since it's `app/layouts/demo.vue`'s own `useSeoMeta({ robots:
@@ -90,7 +90,7 @@ export default defineNuxtConfig({
       pages.push({
         name: "demo",
         path: "/demo",
-        file: fileURLToPath(new URL("../../app/pages/index.vue", import.meta.url)),
+        file: fileURLToPath(new URL("../../app/pages/camera.vue", import.meta.url)),
         meta: { layout: "demo" },
       });
     },

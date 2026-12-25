@@ -3,6 +3,7 @@ import type { CameraTransport } from "#layer/utils/transport";
 import { buildMediaItems, entriesFromPaths } from "#layer/utils/lunaIndex";
 import { createCommandChannel } from "./mockCommands";
 import { FIXTURE_PATHS, FIXTURE_SIZES, fixtureUrl } from "./fixtures";
+import { loopPreviewAt } from "./mockPreview";
 
 const MOCK_WEBCAM: WebcamStatus = {
   state: "streaming",
@@ -59,6 +60,10 @@ export function createMockTransport(seed: Partial<MockState> = {}): CameraTransp
       return state.connected ? INFO : null;
     },
 
+    async countMedia(): Promise<number> {
+      return state.paths.length;
+    },
+
     async listMedia(): Promise<MediaItem[]> {
       await delay(400);
       // Deliberately shallow-faked: produce paths and let the app's real
@@ -90,7 +95,9 @@ export function createMockTransport(seed: Partial<MockState> = {}): CameraTransp
       // A plain static file: LiveView.vue's annexb path fetches this with an
       // ordinary `fetch` and feeds the body to WebCodecs, so this is real
       // decoding, not a simulated readout.
-      return { url: fixtureUrl("liveview.264"), port: 0 };
+      const url = fixtureUrl("liveview.264");
+      loopPreviewAt(url);
+      return { url, port: 0 };
     },
 
     async liveViewStop(): Promise<void> {
@@ -135,6 +142,10 @@ export function createMockTransport(seed: Partial<MockState> = {}): CameraTransp
     },
 
     async onDisconnect(): Promise<() => void> {
+      return () => {};
+    },
+
+    async onEvent(): Promise<() => void> {
       return () => {};
     },
   };
