@@ -33,6 +33,7 @@ export function makeFakeTransport(overrides: Partial<CameraTransport> = {}): Cam
     disconnect: vi.fn(async () => {}),
     status: vi.fn(async () => INFO),
     listMedia: vi.fn(async (): Promise<MediaItem[]> => []),
+    countMedia: vi.fn(async () => 0),
     deleteFiles: vi.fn(async () => {}),
     command: vi.fn(async () => new Uint8Array(0)),
     liveViewStart: vi.fn(async () => ({ url: "http://127.0.0.1:9000/live", port: 9000 })),
@@ -45,6 +46,7 @@ export function makeFakeTransport(overrides: Partial<CameraTransport> = {}): Cam
     fetch: vi.fn(async () => new Response(null, { status: 200 })),
     probe: vi.fn(async () => true),
     onDisconnect: vi.fn(async () => () => {}),
+    onEvent: vi.fn(async () => () => {}),
   };
   return { ...base, ...overrides };
 }

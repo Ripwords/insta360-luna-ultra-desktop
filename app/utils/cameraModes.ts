@@ -18,7 +18,14 @@
  * photo_sub_mode = 8, which the schema cannot name, so guessing at these would
  * be inventing numbers. Measure them with probe-colorspace.mjs before adding.
  */
-export type CaptureModeId = "video" | "pure" | "slowmo" | "photo" | "pano" | "timelapse";
+export type CaptureModeId =
+  | "video"
+  | "pure"
+  | "slowmo"
+  | "photo"
+  | "pano"
+  | "timelapse"
+  | "timeshift";
 
 export interface CameraMode {
   id: CaptureModeId;
@@ -84,7 +91,17 @@ export const CAPTURE_MODES: CameraMode[] = [
     field: "video_sub_mode",
     subMode: "VIDEO_TIMELAPSE",
     functionMode: "FUNCTION_MODE_MOBILE_TIMELAPSE",
+    // Marks it as a recording. Its start and stop are commands of their own
     captureMode: "Capture_MODE_NORMAL",
+  },
+  {
+    id: "timeshift",
+    label: "TimeShift",
+    optionType: "VIDEO_SUB_MODE",
+    field: "video_sub_mode",
+    subMode: "VIDEO_TIMESHIFT",
+    functionMode: "FUNCTION_MODE_TIMESHIFT",
+    captureMode: "Capture_MODE_TIMESHIFT",
   },
 ];
 
@@ -97,6 +114,10 @@ export const isPhotoMode = (id: string): boolean => findMode(id)?.captureMode ==
  * Work out which mode the camera is currently in. Video wins when it reports
  * anything other than VIDEO_NONE, because the camera leaves the other
  * sub-mode at its "none" sentinel rather than clearing it.
+ *
+ * Normal video and single photo are the zero values, which the camera leaves
+ * out of its answer. So "none" on one side with nothing on the other means the
+ * other side's zero.
  */
 export function modeForState(
   videoSubMode: string | undefined,
@@ -108,5 +129,7 @@ export function modeForState(
   if (photoSubMode && photoSubMode !== "PHOTO_NONE") {
     return CAPTURE_MODES.find((mode) => mode.subMode === photoSubMode) ?? null;
   }
+  if (videoSubMode === "VIDEO_NONE" && !photoSubMode) return findMode("photo") ?? null;
+  if (photoSubMode === "PHOTO_NONE" && !videoSubMode) return findMode("video") ?? null;
   return null;
 }

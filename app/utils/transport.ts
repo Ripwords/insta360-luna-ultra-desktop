@@ -1,4 +1,5 @@
 import type { CameraInfo, LiveViewStats, MediaItem, WebcamStatus } from "~/types/media";
+import type { CameraEvent } from "~/utils/cameraEvents";
 import { lunaClient } from "~/utils/lunaClient";
 
 /**
@@ -12,6 +13,8 @@ export interface CameraTransport {
   disconnect(): Promise<void>;
   status(): Promise<CameraInfo | null>;
   listMedia(host: string): Promise<MediaItem[]>;
+  /** How many files listMedia would find, for the price of one small question. */
+  countMedia(): Promise<number>;
   deleteFiles(cameraPaths: string[]): Promise<void>;
   command(code: number, body: Uint8Array): Promise<Uint8Array>;
   liveViewStart(): Promise<{ url: string; port: number }>;
@@ -30,6 +33,8 @@ export interface CameraTransport {
   fetch(url: string, init?: RequestInit): Promise<Response>;
   probe(host: string): Promise<boolean>;
   onDisconnect(handler: () => void): Promise<() => void>;
+  /** What the camera sends without being asked. Returns an unlisten function. */
+  onEvent(handler: (event: CameraEvent) => void): Promise<() => void>;
   /**
    * A download just received bytes from the camera. Fire-and-forget: the
    * control-channel keepalive uses it to tell a camera busy serving a large

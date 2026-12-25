@@ -52,10 +52,11 @@ export const CONTROL_SECTIONS: ControlSection[] = [
         values: `${PO}.AEMeterMode`,
       },
       {
-        kind: "toggle",
-        label: "Metering enabled",
-        field: "metering_enable",
+        kind: "select",
+        label: "Meter for",
+        field: "metering_mode",
         option: "METERING_ENABLE",
+        values: "insta360.messages.MeteringMode",
       },
       {
         kind: "steps",
@@ -83,7 +84,7 @@ export const CONTROL_SECTIONS: ControlSection[] = [
         option: "WHITE_BALANCE_VALUE",
         steps: [
           { value: 0, label: "Auto" },
-          ...numbered([2700, 3200, 4000, 5000, 5600, 6500, 7500], "K"),
+          ...numbered([2700, 3200, 4000, 5000, 5600, 6500, 7500], " K"),
         ],
         hint: "Applies when white balance is not automatic",
       },
@@ -152,11 +153,9 @@ export const CONTROL_SECTIONS: ControlSection[] = [
         field: "sharpness",
         option: "SHARPNESS",
         steps: [
-          { value: 0, label: "Off" },
-          { value: 1, label: "Low" },
-          { value: 2, label: "Medium" },
-          { value: 3, label: "High" },
-          { value: 4, label: "Max" },
+          { value: 0, label: "Low" },
+          { value: 1, label: "Medium" },
+          { value: 2, label: "High" },
         ],
       },
     ],
@@ -210,7 +209,7 @@ export const CONTROL_SECTIONS: ControlSection[] = [
         label: "Self-timer",
         field: "photography_self_timer",
         option: "PHOTOGRAPHY_SELF_TIMER",
-        steps: [{ value: 0, label: "Off" }, ...numbered([3, 5, 10, 20], "s")],
+        steps: [{ value: 0, label: "Off" }, ...numbered([3, 5, 10, 20], " s")],
       },
       {
         kind: "steps",
@@ -231,7 +230,7 @@ export const CONTROL_SECTIONS: ControlSection[] = [
         label: "Burst window",
         field: "burst_capture_time",
         option: "BURST_CAPTURE_TIME",
-        steps: [{ value: 0, label: "Off" }, ...numbered([1, 2, 3, 5], "s")],
+        steps: [{ value: 0, label: "Off" }, ...numbered([1, 2, 3, 5], " s")],
       },
       {
         kind: "toggle",

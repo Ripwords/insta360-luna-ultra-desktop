@@ -5,6 +5,7 @@ import type {
   MediaStorage,
   WebcamStatus,
 } from "~/types/media";
+import type { CameraEvent } from "~/utils/cameraEvents";
 import { isTauri } from "~/utils/saveFile";
 import { buildMediaItems, entriesFromPaths } from "~/utils/lunaIndex";
 import { reportCameraFailure, reportCameraSuccess } from "~/utils/cameraHealth";
@@ -42,15 +43,8 @@ interface RawDeviceInfo {
   ssid?: string;
 }
 
-function normalizeHost(host: string): string {
-  return host
-    .trim()
-    .replace(/^https?:\/\//, "")
-    .replace(/\/+$/, "");
-}
-
 function baseUrl(host: string, path: string): string {
-  return `http://${normalizeHost(host)}${path}`;
+  return `http://${host}${path}`;
 }
 
 async function tauriInvoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
@@ -121,7 +115,7 @@ export const lunaClient = {
 
   /** Open the TCP control session; returns parsed device info. Tauri only. */
   async connect(host: string): Promise<CameraInfo> {
-    const raw = await tauriInvoke<RawDeviceInfo>("luna_connect", { host: normalizeHost(host) });
+    const raw = await tauriInvoke<RawDeviceInfo>("luna_connect", { host });
     return toInfo(raw);
   },
 
@@ -193,6 +187,15 @@ export const lunaClient = {
     }
   },
 
+  /** See CameraTransport.countMedia. */
+  async countMedia(): Promise<number> {
+    const fields = decodeRaw(
+      await this.command(CODE_GET_FILE_LIST, fileListBody(MEDIA_VIDEO_AND_PHOTO, 0, 1)),
+    );
+    const total = fields.find((f) => f.field === 2)?.value;
+    return typeof total === "number" ? total : 0;
+  },
+
   /**
    * Read the full media library by walking each storage root's CameraNN
    * subdirectories. Requires a live control session (it authorizes HTTP).
@@ -249,5 +252,11 @@ export const lunaClient = {
     if (!isTauri()) return () => {};
     const { listen } = await import("@tauri-apps/api/event");
     return await listen("luna://disconnected", () => handler());
+  },
+
+  async onEvent(handler: (event: CameraEvent) => void): Promise<() => void> {
+    if (!isTauri()) return () => {};
+    const { listen } = await import("@tauri-apps/api/event");
+    return await listen<CameraEvent>("luna://event", ({ payload }) => handler(payload));
   },
 };
