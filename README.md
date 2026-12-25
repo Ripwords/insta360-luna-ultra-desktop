@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="app-icon.png" alt="Luna Ultra Desktop" width="160" height="160" />
+</p>
+
 <h1 align="center">Luna Ultra Desktop</h1>
 
 <p align="center"><strong>Frame the shot, steer your Insta360 Luna Ultra and hit record from your computer.</strong></p>
