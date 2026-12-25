@@ -1,21 +1,37 @@
 <script setup lang="ts">
 defineProps<{ collapsed?: boolean }>();
 
-const { status, info } = useCamera();
+const { status, info, reconnecting, searching } = useCamera();
 const { enabled: webcamOn } = useWebcam();
 
 const meta = computed(() => {
+  // One steady label, rather than one that changes with every attempt
+  if (searching.value && status.value !== "connected")
+    return {
+      label: "Searching",
+      icon: "i-lucide-loader-circle",
+      color: "neutral" as const,
+      spin: true,
+    };
   switch (status.value) {
     case "connected":
       return { label: "Connected", icon: "i-lucide-wifi", color: "success" as const };
     case "connecting":
       return {
-        label: "Pairing",
+        label: reconnecting.value ? "Reconnecting" : "Connecting",
         icon: "i-lucide-loader-circle",
         color: "neutral" as const,
         spin: true,
       };
     default:
+      // Between two attempts, which is still the same reconnect to the user
+      if (reconnecting.value)
+        return {
+          label: "Reconnecting",
+          icon: "i-lucide-loader-circle",
+          color: "neutral" as const,
+          spin: true,
+        };
       return { label: "Offline", icon: "i-lucide-wifi-off", color: "neutral" as const };
   }
 });
@@ -43,7 +59,7 @@ const tooltip = computed(() =>
           <UIcon
             :name="meta.icon"
             class="size-3.5 shrink-0"
-            :class="meta.spin ? 'animate-spin' : ''"
+            :class="meta.spin ? 'motion-safe:animate-spin' : ''"
           />
           <span v-if="!collapsed">{{ meta.label }}</span>
         </UBadge>

@@ -78,6 +78,8 @@ describe("useWebcam", () => {
         "webcam-status",
         "webcam-error",
         "webcam-seeded",
+        "webcam-stop",
+        "webcam-refused",
       ],
       { reset: true },
     );
@@ -101,7 +103,7 @@ describe("useWebcam", () => {
     await webcam.turnOff();
   });
 
-  it("refuses while a download is queued", async () => {
+  it("refuses while a download is queued, until the queue is free", async () => {
     const transport = setup();
     const { camera, webcam } = await mountComposable(() => ({
       camera: useCamera(),
@@ -112,9 +114,17 @@ describe("useWebcam", () => {
     queue.value = [makeDownloadEntry({ id: "a" })];
     await webcam.turnOn();
 
-    expect(webcam.error.value).toBe("Finish or cancel your downloads first.");
+    expect(webcam.refused.value).toBe(true);
     expect(webcam.enabled.value).toBe(false);
     expect(transport.webcamStart).not.toHaveBeenCalled();
+
+    queue.value = [];
+    await nextTick();
+    expect(webcam.refused.value).toBe(false);
+    // The next download is not a reason to bring an answered request back
+    queue.value = [makeDownloadEntry({ id: "b" })];
+    await nextTick();
+    expect(webcam.refused.value).toBe(false);
   });
 
   it("resumes after a reconnect", async () => {
@@ -596,5 +606,83 @@ describe("useWebcam", () => {
 
     expect(second.enabled.value).toBe(true);
     await second.turnOff();
+  });
+
+  describe("phase", () => {
+    async function on(overrides: Parameters<typeof setup>[0] = {}) {
+      const transport = setup(overrides);
+      const { camera, webcam } = await mountComposable(() => ({
+        camera: useCamera(),
+        webcam: useWebcam(),
+      }));
+      await camera.connect();
+      await webcam.turnOn();
+      return { transport, camera, webcam };
+    }
+
+    it("follows the stream from the request to the stop", async () => {
+      const start = deferred<WebcamStatus>();
+      const stop = deferred<void>();
+      const transport = setup({
+        webcamStart: vi.fn(() => start.promise),
+        webcamStop: vi.fn(() => stop.promise),
+      });
+      const { camera, webcam } = await mountComposable(() => ({
+        camera: useCamera(),
+        webcam: useWebcam(),
+      }));
+      await camera.connect();
+      expect(webcam.phase.value).toBe("off");
+      const turningOn = webcam.turnOn();
+      expect(webcam.phase.value).toBe("requested");
+      start.resolve(STREAMING);
+      await turningOn;
+      expect(webcam.phase.value).toBe("serving");
+
+      vi.mocked(transport.webcamStatus).mockResolvedValueOnce(STALLED);
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(webcam.phase.value).toBe("stalled");
+
+      const turningOff = webcam.turnOff();
+      expect(webcam.phase.value).toBe("stopping");
+      expect(isCameraQueueHeld()).toBe(true);
+      stop.resolve();
+      await turningOff;
+      expect(webcam.phase.value).toBe("off");
+      expect(isCameraQueueHeld()).toBe(false);
+    });
+
+    it("releases downloads after a failed stop once the camera says it is off", async () => {
+      const { transport, webcam } = await on({
+        webcamStop: vi.fn(async () => Promise.reject("x")),
+      });
+      vi.mocked(transport.webcamStatus).mockResolvedValueOnce({ ...STREAMING, state: "off" });
+      await webcam.turnOff();
+      expect(webcam.phase.value).toBe("off");
+      expect(isCameraQueueHeld()).toBe(false);
+    });
+
+    it("keeps downloads waiting while the stream may still run, and can try again", async () => {
+      const { transport, webcam } = await on();
+      vi.mocked(transport.webcamStop).mockRejectedValueOnce("x");
+      await webcam.turnOff();
+      expect(webcam.phase.value).toBe("uncertain");
+      expect(isCameraQueueHeld()).toBe(true);
+
+      await webcam.turnOff();
+      expect(webcam.phase.value).toBe("off");
+      expect(isCameraQueueHeld()).toBe(false);
+    });
+
+    it("lets downloads go when the camera itself is gone", async () => {
+      const { transport, camera, webcam } = await on();
+      vi.mocked(transport.webcamStop).mockRejectedValue("x");
+      await webcam.turnOff();
+      expect(webcam.phase.value).toBe("uncertain");
+      await camera.disconnect();
+      await nextTick();
+      expect(webcam.phase.value).toBe("off");
+      expect(isCameraQueueHeld()).toBe(false);
+    });
   });
 });

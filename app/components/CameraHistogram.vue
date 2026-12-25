@@ -5,7 +5,7 @@ const { mode, histogram, available, cycle } = useHistogram();
 
 const canvas = useTemplateRef<HTMLCanvasElement>("canvas");
 
-/** Drawn size in CSS pixels. Small: this is an engraving, not a panel. */
+/** Drawn size in CSS pixels. Small, to sit in the deck beside the shutter. */
 const WIDTH = 112;
 const HEIGHT = 44;
 
@@ -71,6 +71,9 @@ function draw(data: Histogram) {
   for (let quarter = 1; quarter < 4; quarter++) {
     context.fillRect(Math.round((WIDTH * quarter) / 4), 0, 1, HEIGHT);
   }
+  // The floor, so a dark picture still shows how far the scale runs.
+  context.fillStyle = "rgba(255,255,255,0.3)";
+  context.fillRect(0, HEIGHT - 1, WIDTH, 1);
 
   if (data.total === 0) return;
 
@@ -91,17 +94,14 @@ onMounted(() => draw(histogram.value));
 </script>
 
 <template>
-  <!--
-    The scrim above is pointer-events-none so it never eats viewfinder input;
-    this control opts itself back in.
-  -->
-  <div v-if="available" class="pointer-events-auto flex items-end gap-2">
+  <div v-if="available" class="flex">
     <UButton
       v-if="mode === 'off'"
       icon="i-lucide-chart-column"
       color="neutral"
       variant="ghost"
-      size="xs"
+      size="lg"
+      class="text-white/70 hover:bg-white/15 hover:text-white active:bg-white/15"
       aria-label="Show histogram"
       title="Show histogram"
       @click="cycle"
@@ -110,7 +110,7 @@ onMounted(() => draw(histogram.value));
     <button
       v-else
       type="button"
-      class="flex cursor-pointer flex-col items-end gap-1 rounded-md bg-black/40 p-1.5 transition-colors hover:bg-black/60"
+      class="flex cursor-pointer flex-col items-start gap-1.5 rounded-lg p-1.5 transition-colors hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-white"
       :aria-label="title"
       :title
       @click="cycle"
@@ -137,9 +137,7 @@ onMounted(() => draw(histogram.value));
           aria-hidden="true"
         />
       </div>
-      <span class="font-mono text-[10px] leading-none tracking-wider text-white/50">{{
-        label
-      }}</span>
+      <span class="text-sm leading-none text-white/60">{{ label }}</span>
     </button>
   </div>
 </template>

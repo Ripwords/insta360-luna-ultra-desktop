@@ -6,14 +6,15 @@ import {
   supportsFilter,
 } from "~/utils/cameraCapabilities";
 import { CONTROL_SECTIONS, type Control, type ControlSection } from "~/utils/cameraControls";
-import { optionLabel, visibleEnumNames } from "~/utils/cameraLabels";
+import { messageFor, optionLabel, valueLabel, visibleEnumNames } from "~/utils/cameraLabels";
 import { FEATURES } from "~/utils/features";
 import type { ProtoValue } from "~/utils/lunaProto";
+import { reading } from "~/utils/lunaSettings";
 
 const {
   settings,
   device,
-  saving,
+  isSaving,
   status,
   update,
   updateDevice,
@@ -22,50 +23,42 @@ const {
   setFilter,
   setFilterIntensity,
 } = useCameraSettings();
-const { modeId } = useCameraCapture();
+const { modeId, locked, lockReason } = useCameraCapture();
 
 /**
  * Each control reports what the camera said when the value was read straight
  * back, because plenty of these change nothing you can see in the preview.
  */
 const VERDICTS = {
-  applied: { icon: "i-lucide-check", color: "text-success", hint: "Read back from the camera" },
-  differs: {
-    icon: "i-lucide-arrow-left-right",
-    color: "text-warning",
-    hint: "Camera chose a different value",
-  },
-  assumed: {
-    icon: "i-lucide-circle-help",
-    color: "text-muted",
-    hint: "Camera reported nothing — this is its default",
-  },
-  rejected: { icon: "i-lucide-x", color: "text-error", hint: "Camera refused it" },
+  applied: { icon: "i-lucide-check", color: "text-success" },
+  differs: { icon: "i-lucide-arrow-left-right", color: "text-warning" },
+  assumed: { icon: "i-lucide-circle-help", color: "text-muted" },
+  rejected: { icon: "i-lucide-x", color: "text-error" },
 } as const;
 
-const verdict = (field: string) => {
+const markFor = (field: string) => {
   const entry = status.value[field];
-  return entry ? { ...VERDICTS[entry.outcome], actual: entry.actual } : null;
+  return entry
+    ? { ...VERDICTS[entry.outcome], text: messageFor(field, entry.outcome, entry.actual) }
+    : null;
 };
 
-const source = (control: Control) => (control.scope === "device" ? device : settings);
-const valueOf = (control: Control) => source(control).value[control.field];
+const valueOf = (control: Control): ProtoValue | null =>
+  control.scope === "device"
+    ? (device.value[control.field] ?? null)
+    : reading(settings.value, control.field);
 
-const recordResolution = computed(() =>
-  settings.value.record_resolution === undefined
-    ? undefined
-    : String(settings.value.record_resolution),
-);
+const text = (field: string): string | undefined => {
+  const value = reading(settings.value, field);
+  return value === null ? undefined : String(value);
+};
 
 const filtersAvailable = computed(() =>
   supportsFilter({
-    resolution: recordResolution.value,
-    colorMode: settings.value.color_mode ? String(settings.value.color_mode) : undefined,
+    modeId: modeId.value,
+    resolution: text("record_resolution"),
+    colorMode: text("color_mode"),
   }),
-);
-
-const currentFilter = computed(() =>
-  settings.value.gamma_mode === undefined ? undefined : String(settings.value.gamma_mode),
 );
 
 /**
@@ -85,7 +78,7 @@ const visibleControls = (section: ControlSection): Control[] =>
     }
     // Strength belongs to the six cinematic filters and nothing else
     if (control.field === "filter_intensity") {
-      return filtersAvailable.value && filterHasIntensity(currentFilter.value);
+      return filtersAvailable.value && filterHasIntensity(text("gamma_mode"));
     }
     return true;
   });
@@ -127,61 +120,86 @@ const supported = computed(
 const isSupported = (control: Control) =>
   control.scope === "device" || supported.value.size === 0 || supported.value.has(control.option);
 
+const isDisabled = (control: Control) =>
+  !isSupported(control) ||
+  isSaving(control.field) ||
+  (locked.value && locksDuringCapture(control.field));
+
 const asString = (control: Control): string | undefined => {
   const value = valueOf(control);
-  return value === undefined ? undefined : String(value);
+  return value === null ? undefined : String(value);
 };
 
-const asNumber = (control: Control): number => {
+/** A number left out of an answer is zero. Without an answer it is unknown. */
+const asNumber = (control: Control): number | null => {
   const value = valueOf(control);
-  return typeof value === "number" ? value : Number(value ?? 0);
+  if (value !== null) return Number(value);
+  return supported.value.has(control.option) ? 0 : null;
+};
+
+/** A picker with one choice is only something to read. */
+const isFixed = (control: Control) => {
+  const options = optionsFor(control);
+  return options.length === 1 && [undefined, options[0]!.value].includes(asString(control));
 };
 </script>
 
 <template>
   <div class="space-y-8">
+    <p v-if="locked && lockReason" role="status" class="text-sm text-muted">
+      {{ lockReason }}
+    </p>
+
     <section v-for="section in CONTROL_SECTIONS" :key="section.title" class="space-y-3">
-      <h3 class="text-xs font-medium tracking-wider text-dimmed">
-        {{ section.title.toUpperCase() }}
-      </h3>
+      <h3 class="text-sm font-medium text-muted">{{ section.title }}</h3>
 
       <div class="grid gap-4 sm:grid-cols-2">
         <UFormField
           v-for="control in visibleControls(section)"
           :key="control.field"
           :help="control.hint"
+          :ui="{ help: 'text-sm' }"
         >
           <template #label>
             <span class="flex items-center gap-1.5">
               {{ control.label }}
-              <UIcon
-                v-if="verdict(control.field)"
-                :name="verdict(control.field)!.icon"
-                :class="verdict(control.field)!.color"
-                class="size-3.5"
-                :title="
-                  verdict(control.field)!.actual
-                    ? `${verdict(control.field)!.hint}: ${verdict(control.field)!.actual}`
-                    : verdict(control.field)!.hint
-                "
-              />
+              <span
+                v-if="markFor(control.field)"
+                class="flex"
+                :title="markFor(control.field)!.text"
+              >
+                <UIcon
+                  :name="markFor(control.field)!.icon"
+                  :class="markFor(control.field)!.color"
+                  class="size-3.5"
+                  aria-hidden="true"
+                />
+                <span class="sr-only">{{ markFor(control.field)!.text }}</span>
+              </span>
             </span>
           </template>
 
-          <USelect
-            v-if="control.kind === 'select'"
-            :model-value="asString(control)"
-            :items="optionsFor(control)"
-            :disabled="!isSupported(control) || saving === control.field"
-            :loading="saving === control.field"
-            class="w-full"
-            @update:model-value="(value: string) => apply(control, value)"
-          />
+          <template v-if="control.kind === 'select'">
+            <p v-if="isFixed(control)" class="text-sm">
+              {{ asString(control) ? valueLabel(control.field, asString(control)!) : "Unknown" }}
+            </p>
+            <USelect
+              v-else
+              :model-value="asString(control)"
+              :items="optionsFor(control)"
+              placeholder="Unknown"
+              :disabled="isDisabled(control)"
+              :loading="isSaving(control.field)"
+              class="w-full"
+              @update:model-value="(value: string) => apply(control, value)"
+            />
+          </template>
 
           <USwitch
             v-else-if="control.kind === 'toggle'"
             :model-value="Boolean(valueOf(control))"
-            :disabled="!isSupported(control) || saving === control.field"
+            :label="valueOf(control) === null ? 'Unknown' : undefined"
+            :disabled="isDisabled(control)"
             @update:model-value="(value: boolean) => apply(control, value)"
           />
 
@@ -190,10 +208,11 @@ const asNumber = (control: Control): number => {
               v-for="step in control.steps"
               :key="step.value"
               :label="step.label"
-              size="xs"
+              size="md"
               :color="asNumber(control) === step.value ? 'primary' : 'neutral'"
               :variant="asNumber(control) === step.value ? 'solid' : 'subtle'"
-              :disabled="!isSupported(control) || saving === control.field"
+              :aria-pressed="asNumber(control) === step.value"
+              :disabled="isDisabled(control)"
               @click="apply(control, step.value)"
             />
           </div>
@@ -202,8 +221,8 @@ const asNumber = (control: Control): number => {
     </section>
 
     <details class="text-sm">
-      <summary class="cursor-pointer text-muted">Everything the camera reported</summary>
-      <pre class="mt-2 max-h-96 overflow-auto rounded bg-elevated p-3 text-xs">{{
+      <summary class="cursor-pointer text-muted">Technical details</summary>
+      <pre class="mt-2 max-h-96 overflow-auto rounded bg-elevated p-3 text-sm">{{
         JSON.stringify({ photography: settings, device }, null, 2)
       }}</pre>
     </details>

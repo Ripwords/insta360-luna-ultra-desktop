@@ -23,6 +23,6 @@ const emit = defineEmits<{ turnOff: [] }>();
     ]"
     orientation="horizontal"
     :ui="{ title: 'text-highlighted', icon: 'text-warning' }"
-    class="shrink-0 rounded-[22px]"
+    class="shrink-0"
   />
 </template>

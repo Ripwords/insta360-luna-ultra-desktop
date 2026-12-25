@@ -9,6 +9,19 @@ const POLL_INTERVAL_MS = 1000;
 const START_FALLBACK = "Webcam mode could not start.";
 const POLL_FALLBACK = "Webcam status unavailable.";
 
+/** What webcam mode is doing, from the switch to the camera's own answer. */
+export type WebcamProgress =
+  | "off"
+  /** Asked for, no picture yet. */
+  | "requested"
+  | "serving"
+  | "stalled"
+  /** On, and waiting for the camera to come back. */
+  | "disconnected"
+  | "stopping"
+  /** The stop failed and the camera could not say it is off. */
+  | "uncertain";
+
 const STOPPED: WebcamStatus = {
   state: "stopped",
   url: null,
@@ -52,6 +65,45 @@ export function useWebcam() {
   const seeded = useState<boolean>("webcam-seeded", () => false);
 
   const blockedByDownloads = computed(() => activeDownloads.value.length > 0);
+  /** The user asked for webcam mode while files were still being copied. */
+  const refused = useState<boolean>("webcam-refused", () => false);
+  /** How far a turn-off has got. Null when none is under way. */
+  const stop = useState<"stopping" | "uncertain" | null>("webcam-stop", () => null);
+
+  const phase = computed<WebcamProgress>(() => {
+    if (!enabled.value) return stop.value ?? "off";
+    switch (status.value?.state) {
+      case "streaming":
+        return "serving";
+      case "stalled":
+        return "stalled";
+      case "stopped":
+        return "disconnected";
+      default:
+        return "requested";
+    }
+  });
+
+  /** True only when the camera is known to have stopped. */
+  async function stopStream(): Promise<boolean> {
+    const transport = getCameraTransport();
+    try {
+      await transport.webcamStop();
+      return true;
+    } catch {
+      return transport.webcamStatus().then(
+        (current) => current.state === "off",
+        () => false,
+      );
+    }
+  }
+
+  /** File transfers may use the camera again. */
+  function releaseCamera() {
+    stop.value = null;
+    setCameraQueueHeld(false);
+    resumeDownloads();
+  }
 
   async function poll() {
     if (!enabled.value || !(isConnected.value || adopted)) return;
@@ -86,10 +138,10 @@ export function useWebcam() {
     if (started !== generation) {
       // Turned off mid-start: the camera is now streaming for nobody. If it
       // was turned back on instead, the newer start owns the stream.
-      if (!enabled.value)
-        await getCameraTransport()
-          .webcamStop()
-          .catch(() => {});
+      if (!enabled.value && !(await stopStream()) && !enabled.value) {
+        setCameraQueueHeld(true);
+        stop.value = "uncertain";
+      }
       return false;
     }
     status.value = next;
@@ -121,11 +173,12 @@ export function useWebcam() {
   async function turnOn() {
     if (enabled.value) return;
     if (blockedByDownloads.value) {
-      error.value = "Finish or cancel your downloads first.";
+      refused.value = true;
       return;
     }
     const started = ++generation;
     error.value = null;
+    stop.value = null;
     enabled.value = true;
     // Held before the start call, so no file transfer can begin while the
     // camera is switching to streaming.
@@ -138,8 +191,7 @@ export function useWebcam() {
       // superseded it.
       if (started !== generation) return;
       enabled.value = false;
-      setCameraQueueHeld(false);
-      resumeDownloads();
+      releaseCamera();
       error.value = errorMessage(cause, START_FALLBACK);
     }
   }
@@ -151,17 +203,14 @@ export function useWebcam() {
     enabled.value = false;
     status.value = null;
     error.value = null;
-    await getCameraTransport()
-      .webcamStop()
-      .catch((cause) => {
-        error.value = errorMessage(cause, "Webcam mode could not stop.");
-      });
+    stop.value = "stopping";
+    const stopped = await stopStream();
     // Released only once the camera has stopped streaming, so file traffic
     // never overlaps the stream's tail. A turn-on during the stop owns the
     // hold now.
     if (stopping !== generation) return;
-    setCameraQueueHeld(false);
-    resumeDownloads();
+    if (stopped) releaseCamera();
+    else stop.value = "uncertain";
   }
 
   // One watcher for the whole app, in a detached scope: bound to a component,
@@ -180,7 +229,12 @@ export function useWebcam() {
       watch(wantConnection, (wanted) => {
         if (!wanted && enabled.value) void turnOff();
       });
+      watch(blockedByDownloads, (blocked) => {
+        if (!blocked) refused.value = false;
+      });
       watch(connectedNow, async (connected) => {
+        // The stream ended with the session it ran in
+        if (!connected && stop.value === "uncertain") releaseCamera();
         if (!enabled.value) return;
         if (!connected) {
           status.value = STOPPED;
@@ -196,5 +250,5 @@ export function useWebcam() {
     });
   }
 
-  return { enabled, status, error, blockedByDownloads, turnOn, turnOff };
+  return { enabled, status, phase, error, blockedByDownloads, refused, turnOn, turnOff };
 }

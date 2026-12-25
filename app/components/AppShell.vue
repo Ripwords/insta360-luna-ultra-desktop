@@ -1,11 +1,26 @@
 <script setup lang="ts">
 import type { NavigationMenuItem } from "@nuxt/ui";
+import appIcon from "../../src-tauri/icons/128x128.png";
 
 const { active } = useDownloads();
 const { enabled: webcamOn } = useWebcam();
-const route = useRoute();
+useCameraTelemetryFeed();
+useLocalControlHost();
 
 const WEBCAM_ON = "Webcam mode on";
+
+/**
+ * The app always starts with the sidebar collapsed. Its width is remembered
+ * between launches, but whether it was open is not, so the saved state is read
+ * as collapsed. Doing it there means it never shows open first.
+ */
+const sidebarCollapsed = ref(true);
+const sidebarStorage = {
+  serializer: {
+    read: (saved: string) => ({ ...JSON.parse(saved), collapsed: true }),
+    write: (state: unknown) => JSON.stringify(state),
+  },
+};
 
 /**
  * The Camera item while webcam mode is on: a webcam icon beside the label
@@ -26,12 +41,6 @@ function cameraIndicator(collapsed: boolean): Partial<NavigationMenuItem> {
 
 const navItems = (collapsed: boolean): NavigationMenuItem[][] => [
   [
-    {
-      label: "Connect",
-      icon: "i-lucide-cable",
-      to: "/",
-      active: route.path === "/",
-    },
     {
       label: "Camera",
       icon: "i-lucide-camera",
@@ -61,17 +70,28 @@ const navItems = (collapsed: boolean): NavigationMenuItem[][] => [
 </script>
 
 <template>
-  <UDashboardGroup storage="local" storage-key="luna-dashboard">
-    <UDashboardSidebar collapsible resizable :min-size="12" :default-size="16" :max-size="20">
+  <UDashboardGroup storage="local" storage-key="luna-dashboard" :storage-options="sidebarStorage">
+    <!--
+      Collapsed, the sidebar is as wide as its minimum. That has to hold a 2rem
+      icon, 1rem of padding on both sides and the 1px border, or the icons are
+      cut off.
+    -->
+    <UDashboardSidebar
+      v-model:collapsed="sidebarCollapsed"
+      collapsible
+      resizable
+      :min-size="12"
+      :default-size="16"
+      :max-size="20"
+      class="min-w-[calc(4rem+1px)]"
+    >
       <template #header="{ collapsed }">
         <NuxtLink
-          to="/"
+          to="/camera"
           class="flex items-center gap-2.5 overflow-hidden"
           aria-label="Luna Ultra home"
         >
-          <span class="flex size-8 shrink-0 items-center justify-center rounded-lg bg-inverted">
-            <UIcon name="i-lucide-moon" class="size-4.5 text-inverted" />
-          </span>
+          <img :src="appIcon" alt="" class="size-8 shrink-0" />
           <span
             v-if="!collapsed"
             class="truncate text-sm font-semibold tracking-tight text-highlighted"

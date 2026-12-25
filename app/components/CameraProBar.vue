@@ -1,49 +1,63 @@
 <script setup lang="ts">
 import {
+  composeResolution,
+  durationLabel,
   isoLabel,
   isoSteps,
+  kelvinLabel,
+  messageFor,
   optionLabel,
+  PHOTO_SIZES,
+  resolutionLabel,
+  resolutionParts,
   shutterLabel,
   shutterNameForSeconds,
   shutterSteps,
-  resolutionParts,
-  composeResolution,
+  type WheelStep,
 } from "~/utils/cameraLabels";
 import {
+  aspectsFor,
   colorModesFor,
   filterHasIntensity,
+  fpsFor,
+  sizesFor,
   supportsColorMode,
   supportsFilter,
   supportsPanoAspect,
-  sizesFor,
-  aspectsFor,
-  fpsFor,
 } from "~/utils/cameraCapabilities";
-import { enumNames } from "~/utils/lunaProto";
+import type { PickerColumn } from "~/components/CameraPicker.vue";
 import { FEATURES } from "~/utils/features";
-import type { WheelStep } from "~/utils/cameraLabels";
-import type { ProtoObject } from "~/utils/lunaProto";
+import { enumNames } from "~/utils/lunaProto";
+import { reading } from "~/utils/lunaSettings";
 
 /**
- * The Pro row from the phone app: a strip of chips showing each setting's
- * current value, one of which expands into a wheel. Only one wheel is open at
- * a time, which is what keeps the row readable on a narrow window.
+ * The settings of the current mode, gathered into a few readings the way they are
+ * thought of: the format, the look, the exposure. Each opens one panel.
  */
 const {
   settings,
-  saving,
+  mode: bank,
+  isSaving,
   status,
+  adjusted,
+  loading,
+  loadFailed,
+  reload,
   update,
   setExposure,
   setWhiteBalanceKelvin,
   setColorMode,
   setFilter,
   setFilterIntensity,
+  exposureField,
+  setExposureBias,
+  setPhotoSize,
+  setLivePhoto,
 } = useCameraSettings();
-const { modeId } = useCameraCapture();
+const { current, modeId, locked, lockReason } = useCameraCapture();
+const { interval, loadInterval, setInterval: setTimelapseInterval } = useTimelapse();
 
-/** The gear hands control back to the page, which owns the settings drawer. */
-const emit = defineEmits<{ "open-settings": [] }>();
+watch(modeId, (id) => id === "timelapse" && void loadInterval(), { immediate: true });
 
 type ChipId =
   | "iso"
@@ -57,19 +71,35 @@ type ChipId =
   | "fps"
   | "ratio"
   | "wb"
-  | "sharpness";
+  | "sharpness"
+  | "photoSize"
+  | "timer"
+  | "raw"
+  | "live"
+  | "interval"
+  | "duration";
 
-const open = ref<ChipId | null>(null);
-const toggle = (id: ChipId) => (open.value = open.value === id ? null : id);
+const open = ref<string | null>(null);
 
-// Exposure lives in video_exposure now: iso (0 = Auto) and shutter_speed as raw
+/** What the camera says a setting is, as a picker value. Undefined when it has not said. */
+function read(field: string): string | undefined {
+  const value = reading(settings.value, field);
+  return value === null || typeof value === "object" ? undefined : String(value);
+}
+/** One number out of a setting that holds several. Left out means zero. */
+function readPart(field: string, part: string): number | undefined {
+  const value = reading(settings.value, field);
+  if (value === null || typeof value !== "object") return;
+  return Number(Object.entries(value).find(([key]) => key === part)?.[1] ?? 0);
+}
+
+// Exposure lives in video_exposure, or still_exposure for photos: iso (0 = Auto) and shutter_speed as raw
 // seconds (0 = Auto). Map the seconds back to a wheel step for display.
-const videoExp = computed(() => (settings.value.video_exposure as ProtoObject | undefined) ?? {});
-const manualIso = computed(() => Number(videoExp.value.iso ?? 0));
-const shutterSecs = computed(() => Number(videoExp.value.shutter_speed ?? 0));
-const manualShutter = computed(() => shutterNameForSeconds(shutterSecs.value));
-const isoAuto = computed(() => manualIso.value === 0);
-const shutterAuto = computed(() => shutterSecs.value === 0);
+const iso = computed(() => readPart(exposureField.value, "iso"));
+const shutter = computed(() => {
+  const seconds = readPart(exposureField.value, "shutter_speed");
+  return seconds === undefined ? undefined : shutterNameForSeconds(seconds);
+});
 
 /** The camera's EV compensation is in 1/3 stops (0, 0.3, 0.7, 1.0, …). We send
  * exposure_bias as a signed count of thirds and label it as the EV it shows. */
@@ -83,31 +113,18 @@ const evSteps = Array.from({ length: 25 }, (_, i) => {
   return { value: String(thirds), label: evLabel(thirds) };
 });
 
-/** The camera's white balance dial: Auto plus 2000–10000K in 200K steps. */
+/** The camera's white balance dial: Auto plus 2000 to 10000 K in 200 K steps. */
 const wbSteps = [
   { value: "0", label: "Auto" },
   ...Array.from({ length: 41 }, (_, i) => {
     const k = 2000 + i * 200;
-    return { value: String(k), label: `${k / 1000}K` };
+    return { value: String(k), label: kelvinLabel(k) };
   }),
 ];
-// The camera's white_balance_value read-back is unreliable (it reports 10000 no
-// matter what, though the write itself works), so drive the wheel off the last
-// value the user picked, falling back to the read value only before any choice.
-const wbChoice = ref<number | null>(null);
-const wbKelvin = computed(() => wbChoice.value ?? Number(settings.value.white_balance_value ?? 0));
-const wbIsAuto = computed(() => wbKelvin.value === 0);
-const selectWb = (kelvin: number) => {
-  wbChoice.value = kelvin;
-  void setWhiteBalanceKelvin(kelvin);
-};
-
 const sharpnessSteps = [
-  { value: "0", label: "Off" },
-  { value: "1", label: "Low" },
-  { value: "2", label: "Medium" },
-  { value: "3", label: "High" },
-  { value: "4", label: "Max" },
+  { value: "0", label: "Low" },
+  { value: "1", label: "Medium" },
+  { value: "2", label: "High" },
 ];
 
 /**
@@ -145,20 +162,8 @@ const filterSteps = computed(() => {
   }));
 });
 
-/**
- * The current resolution taken apart, so the three pickers each show their own
- * axis. Falls back to the mode's first offering before anything has been read.
- */
-const currentRes = computed(() => {
-  const parts = settings.value.record_resolution
-    ? resolutionParts(String(settings.value.record_resolution))
-    : null;
-  if (parts) return parts;
-  const size = sizesFor(modeId.value)[0];
-  if (!size) return null;
-  const aspect = aspectsFor(modeId.value, size)[0]!;
-  return { size, aspect, fps: fpsFor(modeId.value, size, aspect)[0]! };
-});
+/** The current resolution taken apart, so the three pickers each show their own axis. */
+const currentRes = computed(() => resolutionParts(read("record_resolution") ?? ""));
 
 const sizeSteps = computed(() => sizesFor(modeId.value).map((value) => ({ value, label: value })));
 const aspectRatioSteps = computed(() =>
@@ -170,7 +175,7 @@ const fpsSteps = computed(() =>
   currentRes.value
     ? fpsFor(modeId.value, currentRes.value.size, currentRes.value.aspect).map((value) => ({
         value: String(value),
-        label: `${value}`,
+        label: `${value} fps`,
       }))
     : [],
 );
@@ -181,17 +186,16 @@ const fpsSteps = computed(() =>
  * takes that size's fastest. Same for aspect.
  */
 function chooseResolution(next: Partial<{ size: string; aspect: string; fps: number }>) {
-  const from = currentRes.value;
-  if (!from) return;
-  const size = next.size ?? from.size;
-  const aspects = aspectsFor(modeId.value, size);
-  const aspect = aspects.includes(next.aspect ?? from.aspect)
-    ? (next.aspect ?? from.aspect)
-    : aspects[0]!;
-  const rates = fpsFor(modeId.value, size, aspect);
-  const fps = rates.includes(next.fps ?? from.fps) ? (next.fps ?? from.fps) : rates[0]!;
+  const wanted = { ...currentRes.value, ...next };
+  if (!wanted.size) return;
+  const aspects = aspectsFor(modeId.value, wanted.size);
+  const aspect = aspects.find((value) => value === wanted.aspect) ?? aspects[0];
+  if (!aspect) return;
+  const rates = fpsFor(modeId.value, wanted.size, aspect);
+  const fps = rates.find((value) => value === wanted.fps) ?? rates[0];
+  if (!fps) return;
 
-  const name = composeResolution(size, aspect, fps);
+  const name = composeResolution(wanted.size, aspect, fps);
   if (name) void update("RECORD_RESOLUTION", "record_resolution", name);
 }
 
@@ -209,158 +213,392 @@ const strengthSteps = computed(() =>
   })),
 );
 
-const currentFilter = computed(() =>
-  settings.value.gamma_mode === undefined ? undefined : String(settings.value.gamma_mode),
-);
-
-const recordResolution = computed(() =>
-  settings.value.record_resolution === undefined
-    ? undefined
-    : String(settings.value.record_resolution),
-);
-
 const filtersAvailable = computed(() =>
   supportsFilter({
-    resolution: recordResolution.value,
-    colorMode: settings.value.color_mode ? String(settings.value.color_mode) : undefined,
+    modeId: modeId.value,
+    resolution: read("record_resolution"),
+    colorMode: read("color_mode"),
   }),
 );
 const strengthAvailable = computed(
-  () => filtersAvailable.value && filterHasIntensity(currentFilter.value),
+  () => filtersAvailable.value && filterHasIntensity(read("gamma_mode")),
 );
 
+const timerSteps = [
+  { value: "0", label: "Off" },
+  { value: "3", label: "3 s" },
+  { value: "5", label: "5 s" },
+];
+const rawSteps = [
+  { value: "RAW_CAPTURE_TYPE_OFF", label: "JPG" },
+  { value: "RAW_CAPTURE_TYPE_DNG", label: "JPG + RAW" },
+];
+const liveSteps = [
+  { value: "1", label: "Off" },
+  { value: "2", label: "On" },
+];
+const intervalSteps = [1, 2, 3, 5, 10, 15, 30, 60].map((value) => ({
+  value: String(value * 1000),
+  label: durationLabel(value),
+}));
+const durationSteps = [
+  { value: "0", label: "No limit" },
+  ...[5, 10, 30, 60, 120, 180, 300, 600].map((minutes) => ({
+    value: String(minutes * 60),
+    label: durationLabel(minutes * 60),
+  })),
+];
+
+/** Chips that only make sense in some capture modes. The rest show in all of them. */
+const ONLY_IN: Partial<Record<ChipId, string[]>> = {
+  photoSize: ["photo"],
+  timer: ["photo"],
+  raw: ["photo"],
+  live: ["photo"],
+  interval: ["timelapse"],
+  duration: ["timelapse", "timeshift"],
+};
+
+interface Chip {
+  id: ChipId;
+  label: string;
+  /** The setting it changes, which is also what its verdict is filed under. */
+  field: string;
+  steps: WheelStep[];
+  /** What the camera says it is on. Undefined when it has not said. */
+  current: string | undefined;
+  /** For a value that is none of the steps. */
+  name?: (value: string) => string;
+}
+
 const chips = computed(() =>
-  [
-    {
-      id: "iso" as const,
-      group: "exposure",
-      label: "ISO",
-      value: isoAuto.value ? "Auto" : isoLabel(manualIso.value),
-    },
-    {
-      id: "shutter" as const,
-      group: "exposure",
-      label: "SHUTTER",
-      value: shutterAuto.value ? "Auto" : shutterLabel(manualShutter.value),
-    },
-    {
-      id: "ev" as const,
-      group: "exposure",
-      label: "EV",
-      value: evLabel(Number(settings.value.exposure_bias ?? 0)),
-    },
-    {
-      id: "colour" as const,
-      group: "look",
-      label: "COLOR",
-      value: settings.value.color_mode ? optionLabel(String(settings.value.color_mode)) : "—",
-    },
-    {
-      id: "filter" as const,
-      group: "look",
-      label: "FILTER",
-      value: optionLabel(currentFilter.value ?? "FILTER_NONE"),
-    },
-    {
-      id: "strength" as const,
-      group: "look",
-      label: "STRENGTH",
-      value: settings.value.filter_intensity
-        ? optionLabel(String(settings.value.filter_intensity))
-        : "—",
-    },
-    {
-      id: "aspect" as const,
-      group: "look",
-      label: "ASPECT",
-      value: settings.value.pano_aspect ? optionLabel(String(settings.value.pano_aspect)) : "—",
-    },
-    {
-      // Three axes rather than one list of every combination: 37 entries in a
-      // strip is a scroll-hunt, and you end up passing 8K to reach 1080p60.
-      id: "res" as const,
-      group: "format",
-      label: "RES",
-      value: currentRes.value?.size ?? "—",
-    },
-    {
-      id: "fps" as const,
-      group: "format",
-      label: "FPS",
-      value: currentRes.value ? String(currentRes.value.fps) : "—",
-    },
-    {
-      id: "ratio" as const,
-      group: "format",
-      label: "RATIO",
-      value: currentRes.value?.aspect ?? "—",
-    },
-    {
-      id: "wb" as const,
-      group: "image",
-      label: "WB",
-      value: wbIsAuto.value ? "Auto" : `${wbKelvin.value / 1000}K`,
-    },
-    {
-      id: "sharpness" as const,
-      group: "image",
-      label: "SHARP",
-      value: sharpnessSteps[Number(settings.value.sharpness ?? 0)]?.label ?? "—",
-    },
-  ].filter((chip) => {
-    if (chip.id === "colour") return FEATURES.colorMode && supportsColorMode(modeId.value);
-    if (chip.id === "filter") return filtersAvailable.value;
-    if (chip.id === "strength") return strengthAvailable.value;
-    if (chip.id === "aspect") return supportsPanoAspect(modeId.value);
-    // No measured resolutions for this mode means no picker, rather than one
-    // offering numbers the camera may not take
-    if (chip.id === "res") return sizeSteps.value.length > 0;
-    if (chip.id === "fps") return fpsSteps.value.length > 1;
-    // Only worth a chip where the size actually has more than one aspect
-    if (chip.id === "ratio") return aspectRatioSteps.value.length > 1;
-    return true;
+  (
+    [
+      {
+        id: "interval",
+        label: "Interval",
+        field: TIMELAPSE_INTERVAL_FIELD,
+        steps: intervalSteps,
+        current: interval.value?.toString(),
+        name: (value) => durationLabel(Number(value) / 1000),
+      },
+      {
+        id: "duration",
+        label: "Duration",
+        field: "timelapse_duration",
+        steps: durationSteps,
+        current: read("timelapse_duration"),
+        name: (value) => durationLabel(Number(value)),
+      },
+      {
+        // Three axes rather than one list of every combination: 37 entries in a
+        // strip is a scroll-hunt, and you end up passing 8K to reach 1080p60.
+        id: "res",
+        label: "Resolution",
+        field: "record_resolution",
+        steps: sizeSteps.value,
+        current: currentRes.value?.size ?? read("record_resolution"),
+        name: (value) => (currentRes.value ? value : resolutionLabel(value)),
+      },
+      {
+        id: "fps",
+        label: "Frame rate",
+        field: "record_resolution",
+        steps: fpsSteps.value,
+        current: currentRes.value?.fps.toString(),
+        name: (value) => `${value} fps`,
+      },
+      {
+        id: "ratio",
+        label: "Aspect ratio",
+        field: "record_resolution",
+        steps: aspectRatioSteps.value,
+        current: currentRes.value?.aspect,
+      },
+      {
+        id: "photoSize",
+        label: "Photo size",
+        field: "photo_resolution",
+        steps: PHOTO_SIZES,
+        current: read("photo_resolution"),
+      },
+      {
+        id: "raw",
+        label: "File type",
+        field: "raw_capture_type",
+        steps: rawSteps,
+        current: read("raw_capture_type"),
+      },
+      {
+        id: "live",
+        label: "Live photo",
+        field: "live_photo",
+        steps: liveSteps,
+        current: readPart("live_photo", "state")?.toString(),
+        name: () => "Unknown",
+      },
+      {
+        id: "timer",
+        label: "Self-timer",
+        field: "photography_self_timer",
+        steps: timerSteps,
+        current: read("photography_self_timer"),
+        name: (value) => durationLabel(Number(value)),
+      },
+      {
+        id: "aspect",
+        label: "Aspect ratio",
+        field: "pano_aspect",
+        steps: aspectSteps.value,
+        current: read("pano_aspect"),
+      },
+      {
+        id: "colour",
+        label: "Color",
+        field: "color_mode",
+        steps: colourSteps.value,
+        current: read("color_mode"),
+      },
+      {
+        id: "filter",
+        label: "Filter",
+        field: "gamma_mode",
+        steps: filterSteps.value,
+        current: read("gamma_mode"),
+      },
+      {
+        id: "strength",
+        label: "Filter strength",
+        field: "filter_intensity",
+        steps: strengthSteps.value,
+        current: read("filter_intensity"),
+      },
+      {
+        id: "iso",
+        label: "ISO",
+        field: exposureField.value,
+        steps: isoSteps(),
+        current: iso.value?.toString(),
+        name: (value) => isoLabel(Number(value)),
+      },
+      {
+        id: "shutter",
+        label: "Shutter speed",
+        field: exposureField.value,
+        steps: shutterSteps(),
+        current: shutter.value,
+        name: shutterLabel,
+      },
+      {
+        id: "ev",
+        label: "Brightness",
+        field: "exposure_bias",
+        steps: evSteps,
+        current: read("exposure_bias"),
+        name: (value) => evLabel(Number(value)),
+      },
+      {
+        id: "wb",
+        label: "White balance",
+        field: "white_balance_value",
+        steps: wbSteps,
+        current: read("white_balance_value"),
+        name: (value) => kelvinLabel(Number(value)),
+      },
+      {
+        id: "sharpness",
+        label: "Sharpness",
+        field: "sharpness",
+        steps: sharpnessSteps,
+        current: read("sharpness"),
+      },
+    ] satisfies Chip[] as Chip[]
+  )
+    .filter((chip) => {
+      const modes = ONLY_IN[chip.id];
+      if (modes) return modes.includes(modeId.value);
+      if (chip.id === "colour") return FEATURES.colorMode && supportsColorMode(modeId.value);
+      if (chip.id === "filter") return filtersAvailable.value;
+      if (chip.id === "strength") return strengthAvailable.value;
+      if (chip.id === "aspect") return supportsPanoAspect(modeId.value);
+      // No measured resolutions for this mode means no picker, rather than one
+      // offering numbers the camera may not take
+      if (chip.id === "res") return chip.steps.length > 0;
+      if (chip.id === "fps") return sizeSteps.value.length > 0 && chip.current !== undefined;
+      // Only worth a chip where the size actually has more than one aspect
+      if (chip.id === "ratio") return chip.steps.length > 1;
+      return true;
+    })
+    .map((chip) => {
+      const listed = chip.steps.find((step) => step.value === chip.current);
+      const value =
+        chip.current === undefined
+          ? "Unknown"
+          : (listed?.label ?? (chip.name ?? optionLabel)(chip.current));
+      // A mode with one valid setting is normally read-only. If the camera
+      // reports a different value, let the user keep it or correct it.
+      const steps =
+        chip.steps.length === 1 && chip.current !== undefined && !listed
+          ? [{ value: chip.current, label: `Keep ${value}` }, ...chip.steps]
+          : chip.steps;
+      return {
+        ...chip,
+        value,
+        steps,
+        /** The camera is on something this mode does not list. */
+        conflict: chip.current !== undefined && !listed && ONE_OF_A_LIST.has(chip.id),
+        editable: steps.length > 1,
+      };
+    }),
+);
+
+type ShownChip = (typeof chips.value)[number];
+
+/** Settings where the steps are all there is, and not just the usual stops. */
+const ONE_OF_A_LIST = new Set<ChipId>(["res", "fps", "ratio", "colour"]);
+
+const NOTES: Partial<Record<ChipId, string>> = {
+  iso: "Higher is brighter, with more grain.",
+  shutter: "Faster freezes movement. Slower lets in more light.",
+  ev: "Above 0 is brighter. Below 0 is darker.",
+  wb: "Higher is warmer. Lower is cooler.",
+  photoSize: "Choosing 4:3 UHD sets exposure back to Auto.",
+};
+
+function noteFor(chip: ShownChip): string | null {
+  if (chip.conflict) {
+    return `The camera reports ${chip.value}, which this mode does not offer.`;
+  }
+  return NOTES[chip.id] ?? null;
+}
+const lockFor = (chip: ShownChip): string | null =>
+  locked.value && locksDuringCapture(chip.field) ? lockReason.value : null;
+
+interface Group {
+  label: string;
+  ids: ChipId[];
+  width?: string;
+  /** The short reading. Left out, it is every value in turn. */
+  read?: (chips: ShownChip[]) => string[];
+}
+
+/**
+ * What every mode has comes first, each as wide as its usual longest reading, so
+ * it stays put when the mode changes. A setting on its default says nothing, so
+ * only what was changed is read out.
+ */
+const GROUPS: Group[] = [
+  {
+    label: "Format",
+    ids: ["res", "fps", "ratio", "photoSize", "raw", "aspect"],
+    width: "sm:min-w-41",
+  },
+  {
+    label: "Look",
+    ids: ["colour", "filter", "strength", "sharpness"],
+    read: readLook,
+    width: "sm:min-w-32",
+  },
+  { label: "Exposure", ids: ["iso", "shutter", "ev"], read: readExposure, width: "sm:min-w-28" },
+  { label: "White balance", ids: ["wb"], width: "sm:min-w-32" },
+  { label: "Timing", ids: ["interval", "duration"], read: readTiming },
+  { label: "Live photo", ids: ["live"] },
+  { label: "Self-timer", ids: ["timer"] },
+];
+
+function readTiming(shown: ShownChip[]) {
+  const every = shown.find(({ id }) => id === "interval");
+  const length = shown.find(({ id }) => id === "duration");
+  return [
+    ...(every ? [every.current === undefined ? every.value : `Every ${every.value}`] : []),
+    ...(length ? [length.current === "0" || !every ? length.value : `for ${length.value}`] : []),
+  ];
+}
+
+const PLAIN_LOOK: Partial<Record<ChipId, string>> = {
+  colour: "COLOR_MODE_NORMAL",
+  filter: "FILTER_NONE",
+};
+
+function readLook(shown: ShownChip[]) {
+  const main = shown.filter(({ id }) => id === "colour" || id === "filter");
+  const said = (main.length ? main : shown).filter(
+    ({ id, current: value }) => value === undefined || value !== PLAIN_LOOK[id],
+  );
+  return said.length ? said.map(({ value }) => value) : ["Standard"];
+}
+
+function readExposure(shown: ShownChip[]) {
+  const [isoChip, shutterChip, evChip] = (["iso", "shutter", "ev"] as const).map((id) =>
+    shown.find((chip) => chip.id === id),
+  );
+  if (isoChip?.current === undefined || shutterChip?.current === undefined) return ["Unknown"];
+  const isoAuto = isoChip.value === "Auto";
+  const shutterAuto = shutterChip.value === "Auto";
+  const reading = [
+    ...(isoAuto ? [] : [`ISO ${isoChip.value}`]),
+    ...(shutterAuto ? [] : [shutterChip.value]),
+  ];
+  if (isoAuto && shutterAuto) reading.push("Auto");
+  if (evChip?.current !== undefined && evChip.value !== "0") reading.push(`${evChip.value} EV`);
+  return reading;
+}
+
+/** Half the frame time, the usual shutter for natural movement. */
+const usualShutter = computed(() => shutterNameForSeconds(1 / (2 * (currentRes.value?.fps ?? 30))));
+
+const groups = computed(() =>
+  GROUPS.flatMap(({ label, ids, width, read: readOut }) => {
+    const shown = chips.value.filter(({ id }) => ids.includes(id));
+    if (shown.length === 0) return [];
+    const known = shown.some((chip) => chip.current !== undefined);
+    const columns: PickerColumn[] = shown.map((chip) => ({
+      id: chip.id,
+      label: chip.label,
+      steps: chip.steps,
+      current: chip.current,
+      pinned: chip.steps[0]?.label === "Auto",
+      openAt: chip.id === "shutter" && chip.value === "Auto" ? usualShutter.value : undefined,
+      value: chip.value,
+      editable: chip.editable,
+      note: noteFor(chip),
+      locked: lockFor(chip),
+      mark: markFor(chip),
+    }));
+    return {
+      label,
+      width,
+      columns,
+      values: known
+        ? [...new Set(readOut?.(shown) ?? shown.map(({ value }) => value))]
+        : ["Unknown"],
+      editable: shown.some((chip) => chip.editable),
+      mark: columns.find(({ mark }) => mark)?.mark ?? null,
+      locked: columns.every(({ locked: reason }) => reason) ? columns[0]!.locked : null,
+    };
   }),
 );
 
-/** What each chip's list holds, and where the current value sits in it. */
-const PICKERS: Record<ChipId, { steps: () => WheelStep[]; value: () => string | undefined }> = {
-  iso: { steps: () => isoSteps(), value: () => String(manualIso.value) },
-  shutter: { steps: () => shutterSteps(), value: () => manualShutter.value },
-  ev: { steps: () => evSteps, value: () => String(settings.value.exposure_bias ?? 0) },
-  colour: {
-    steps: () => colourSteps.value,
-    value: () => (settings.value.color_mode ? String(settings.value.color_mode) : undefined),
-  },
-  filter: { steps: () => filterSteps.value, value: () => currentFilter.value ?? "FILTER_NONE" },
-  strength: {
-    steps: () => strengthSteps.value,
-    value: () =>
-      settings.value.filter_intensity ? String(settings.value.filter_intensity) : undefined,
-  },
-  aspect: {
-    steps: () => aspectSteps.value,
-    value: () => (settings.value.pano_aspect ? String(settings.value.pano_aspect) : undefined),
-  },
-  res: { steps: () => sizeSteps.value, value: () => currentRes.value?.size },
-  fps: {
-    steps: () => fpsSteps.value,
-    value: () => (currentRes.value ? String(currentRes.value.fps) : undefined),
-  },
-  ratio: { steps: () => aspectRatioSteps.value, value: () => currentRes.value?.aspect },
-  wb: { steps: () => wbSteps, value: () => String(wbKelvin.value) },
-  sharpness: { steps: () => sharpnessSteps, value: () => String(settings.value.sharpness ?? 0) },
-};
+// A panel belongs to the mode it was opened in, and to a reading that is still there
+watch([modeId, bank], () => (open.value = null));
+watch(groups, (shown) => {
+  if (!shown.some((group) => group.label === open.value && group.editable)) open.value = null;
+});
 
-/** Apply a choice, then close — the decision is made, the list is in the way. */
-function choose(id: ChipId, value: string) {
-  open.value = null;
-  switch (id) {
+function onSelect(id: string, value: string) {
+  const chip = chips.value.find((one) => one.id === id);
+  if (chip) choose(chip, value);
+}
+
+function choose(chip: ShownChip, value: string) {
+  if (chip.conflict && chip.current === value) return;
+  switch (chip.id) {
     case "iso":
       return void setExposure({ iso: Number(value) });
     case "shutter":
       return void setExposure({ shutter_speed: value });
     case "ev":
-      return void update("EXPOSURE_BIAS", "exposure_bias", Number(value));
+      return void setExposureBias(Number(value));
     case "colour":
       return void setColorMode(value);
     case "filter":
@@ -376,113 +614,109 @@ function choose(id: ChipId, value: string) {
     case "ratio":
       return chooseResolution({ aspect: value });
     case "wb":
-      return selectWb(Number(value));
+      return void setWhiteBalanceKelvin(Number(value));
     case "sharpness":
       return void update("SHARPNESS", "sharpness", Number(value));
+    case "photoSize":
+      return void setPhotoSize(value);
+    case "timer":
+      return void update("PHOTOGRAPHY_SELF_TIMER", "photography_self_timer", Number(value));
+    case "raw":
+      return void update("RAW_CAPTURE_TYPE", "raw_capture_type", value);
+    case "live":
+      return void setLivePhoto(value === "2");
+    case "interval":
+      return void setTimelapseInterval(Number(value));
+    case "duration":
+      return void update("TIMELAPSE_DURATION", "timelapse_duration", Number(value));
   }
 }
 
-const FIELD_OF: Record<ChipId, string> = {
-  // Manual ISO/shutter now write video_exposure/still_exposure, so the verdict
-  // (applied/assumed) that tells us whether manual stuck lives on that field.
-  iso: "video_exposure",
-  shutter: "video_exposure",
-  ev: "exposure_bias",
-  colour: "color_mode",
-  filter: "gamma_mode",
-  strength: "filter_intensity",
-  aspect: "pano_aspect",
-  res: "record_resolution",
-  fps: "record_resolution",
-  ratio: "record_resolution",
-  wb: "white_balance_value",
-  sharpness: "sharpness",
-};
-
 const VERDICTS = {
-  applied: { icon: "i-lucide-check", color: "text-success" },
-  differs: { icon: "i-lucide-arrow-left-right", color: "text-warning" },
-  assumed: { icon: "i-lucide-circle-help", color: "text-muted" },
-  rejected: { icon: "i-lucide-x", color: "text-error" },
+  applied: { icon: "i-lucide-check", color: "text-green-400" },
+  differs: { icon: "i-lucide-arrow-left-right", color: "text-amber-400" },
+  assumed: { icon: "i-lucide-circle-help", color: "text-white/80" },
+  rejected: { icon: "i-lucide-x", color: "text-white" },
 } as const;
 
-const verdict = (id: ChipId) => {
-  const entry = status.value[FIELD_OF[id]];
-  return entry ? VERDICTS[entry.outcome] : null;
-};
+/**
+ * What did not go as asked, or moved without being asked. Refusals are reported
+ * by the page, and where the zoom ended up is already on its dial.
+ */
+const remarks = computed(() => {
+  const differing = Object.entries(status.value)
+    .filter(([field, entry]) => entry.outcome === "differs" && field !== "zoom_scale")
+    .map(([field, entry]) => messageFor(field, "differs", entry.actual));
+  return adjusted.value ? [...differing, adjusted.value] : differing;
+});
 
-const busy = (id: ChipId) => saving.value === FIELD_OF[id];
+/** The one mark a chip can carry, with what it means in words. */
+function markFor(chip: ShownChip): { icon: string; color: string; text: string } | null {
+  if (isSaving(chip.field)) {
+    return {
+      icon: "i-lucide-loader-circle",
+      color: "text-white motion-safe:animate-spin",
+      text: "Changing",
+    };
+  }
+  const entry = status.value[chip.field];
+  if (entry) {
+    return {
+      ...VERDICTS[entry.outcome],
+      text: messageFor(chip.field, entry.outcome, entry.actual),
+    };
+  }
+  if (!chip.conflict) return null;
+  return {
+    icon: "i-lucide-triangle-alert",
+    color: "text-amber-400",
+    text: "Not offered in this mode",
+  };
+}
 </script>
 
 <template>
-  <div class="flex flex-col gap-2">
-    <p
-      v-if="(open === 'iso' && isoAuto) || (open === 'shutter' && shutterAuto)"
-      class="rounded-lg bg-black/60 px-2 py-1 text-center text-xs text-white/70 backdrop-blur-md"
-    >
-      Pick a value to take this off Auto; leave both on Auto for full auto exposure.
-    </p>
+  <div class="min-w-0" role="group" :aria-label="`${current.label} settings`">
+    <div v-if="loadFailed" class="flex flex-wrap items-center gap-3 pb-2 text-sm text-white">
+      <span role="status">Some settings could not be read from the camera.</span>
+      <UButton color="neutral" variant="solid" size="md" label="Retry" :loading @click="reload" />
+    </div>
+    <div role="status">
+      <p v-if="remarks.length > 0" class="pb-2 text-sm text-white">
+        {{ remarks.join(" ") }}
+      </p>
+    </div>
 
-    <div class="flex items-stretch gap-0.5 rounded-xl bg-black/50 p-1 backdrop-blur-md">
-      <template v-for="(chip, index) in chips" :key="chip.id">
-        <!--
-          A hairline wherever the concern changes: format, exposure, the look
-          being baked in, then image adjustments.
-        -->
-        <span
-          v-if="index > 0 && chip.group !== chips[index - 1]!.group"
-          class="my-1.5 w-px shrink-0 bg-white/15"
-          aria-hidden="true"
-        />
-        <div class="relative flex min-w-14 flex-1">
-          <button
-            type="button"
-            class="flex w-full flex-col items-center gap-0.5 rounded-lg px-2 py-1.5 transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-white"
-            :class="open === chip.id ? 'bg-white/20' : 'hover:bg-white/10'"
-            :aria-expanded="open === chip.id"
-            @click="toggle(chip.id)"
-          >
-            <span
-              class="flex items-center gap-1 text-[10px] font-medium tracking-wider text-white/50"
-            >
-              {{ chip.label }}
-              <UIcon
-                v-if="verdict(chip.id)"
-                :name="verdict(chip.id)!.icon"
-                :class="verdict(chip.id)!.color"
-                class="size-3"
-              />
-            </span>
-            <span class="max-w-full truncate text-sm font-medium text-white">{{ chip.value }}</span>
-          </button>
-
-          <CameraPicker
-            v-if="open === chip.id"
-            :steps="PICKERS[chip.id].steps()"
-            :model-value="PICKERS[chip.id].value()"
-            :busy="busy(chip.id)"
-            @select="(value) => choose(chip.id, value)"
-            @dismiss="open = null"
+    <!-- Pulled left by its own padding, so the text lines up with the modes above -->
+    <div class="-ml-2.5 flex flex-wrap items-start gap-x-1 gap-y-1 max-sm:grid max-sm:grid-cols-2">
+      <template v-for="group in groups" :key="group.label">
+        <CameraPicker
+          v-if="group.editable"
+          v-slot="{ open: panelOpen }"
+          :label="group.label"
+          :columns="group.columns"
+          :open="open === group.label"
+          @update:open="(value) => (open = value ? group.label : null)"
+          @select="onSelect"
+        >
+          <CameraProChip
+            :label="group.label"
+            :values="group.values"
+            :mark="group.mark"
+            :locked="group.locked"
+            :open="panelOpen"
+            :class="group.width"
           />
-        </div>
+        </CameraPicker>
+        <CameraProChip
+          v-else
+          :label="group.label"
+          :values="group.values"
+          :mark="group.mark"
+          :editable="false"
+          :class="group.width"
+        />
       </template>
-
-      <span
-        v-if="FEATURES.allSettings"
-        class="my-1.5 w-px shrink-0 bg-white/15"
-        aria-hidden="true"
-      />
-
-      <button
-        v-if="FEATURES.allSettings"
-        type="button"
-        class="flex min-w-14 flex-col items-center justify-center gap-0.5 rounded-lg px-2 py-1.5 text-white/70 transition-colors hover:bg-white/10 hover:text-white"
-        aria-label="Open camera settings"
-        @click="emit('open-settings')"
-      >
-        <UIcon name="i-lucide-sliders-horizontal" class="size-4" />
-        <span class="text-[10px] font-medium tracking-wider">MORE</span>
-      </button>
     </div>
   </div>
 </template>

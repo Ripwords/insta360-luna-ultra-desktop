@@ -144,6 +144,23 @@ onMounted(async () => {
     model.userData.fitScale = fit;
   }
 
+  const dispose = () => {
+    scene.traverse((object) => {
+      if (object instanceof THREE.Mesh) {
+        object.geometry.dispose();
+        const materials = Array.isArray(object.material) ? object.material : [object.material];
+        for (const material of materials) material.dispose();
+      }
+    });
+    // The PMREM render target survives its generator, so releasing only the
+    // generator left the environment map on the GPU after every unmount.
+    scene.environment?.dispose();
+    scene.environment = null;
+    pmrem.dispose();
+  };
+
+  disposeScene = dispose;
+
   let model: THREE.Object3D;
   try {
     // The official hi-fi scan (binary STL, geometry only) with the colorway material
@@ -165,8 +182,13 @@ onMounted(async () => {
       emit("ready", "fallback");
     }
   }
-  loading.value = false;
   scene.add(model);
+  // The camera can answer, and take this away, before the model has loaded
+  if (!renderer) {
+    dispose();
+    return;
+  }
+  loading.value = false;
 
   controls = new OrbitControls(camera, renderer.domElement);
   controls.enableDamping = true;
@@ -234,21 +256,6 @@ onMounted(async () => {
   visibility.observe(el);
   document.addEventListener("visibilitychange", onVisibilityChange);
   start();
-
-  disposeScene = () => {
-    scene.traverse((object) => {
-      if (object instanceof THREE.Mesh) {
-        object.geometry.dispose();
-        const materials = Array.isArray(object.material) ? object.material : [object.material];
-        for (const material of materials) material.dispose();
-      }
-    });
-    // The PMREM render target survives its generator, so releasing only the
-    // generator left the environment map on the GPU after every unmount.
-    scene.environment?.dispose();
-    scene.environment = null;
-    pmrem.dispose();
-  };
 });
 
 watch(resolvedColorway, applyColorway);
