@@ -1,4 +1,6 @@
+import { CODE_GIMBAL_CONTROL } from "#layer/utils/gimbal";
 import { decodeMessage, encodeMessage, MSG, type ProtoObject } from "#layer/utils/lunaProto";
+import { createMockGimbal } from "./mockGimbal";
 
 const CODE_TAKE_PICTURE = 3;
 const CODE_START_CAPTURE = 4;
@@ -8,6 +10,10 @@ const CODE_GET_OPTIONS = 8;
 const CODE_SET_PHOTOGRAPHY_OPTIONS = 9;
 const CODE_GET_PHOTOGRAPHY_OPTIONS = 10;
 const CODE_GET_CURRENT_CAPTURE_STATUS = 15;
+const CODE_GET_TIMELAPSE_OPTIONS = 17;
+const CODE_SET_TIMELAPSE_OPTIONS = 18;
+const CODE_START_TIMELAPSE = 22;
+const CODE_STOP_TIMELAPSE = 23;
 
 const asStringArray = (value: ProtoObject[string]): string[] =>
   Array.isArray(value) ? value.map(String) : [];
@@ -18,10 +24,9 @@ const asStringArray = (value: ProtoObject[string]): string[] =>
  * wrongly appear in another and the demo would teach the wrong model.
  */
 /**
- * The pro bar's chips read "Auto"/"—" until something has been written for
- * the current mode, which is a fine empty state on real hardware but reads
- * as an unconfigured demo. Seeding the default video mode with a few settled
- * choices — mirroring exactly what a real write would have left behind —
+ * The pro bar's chips read "Unknown" until the camera reports a value, which
+ * is right on real hardware but reads as a broken demo. Seeding the default
+ * video mode with a few settled choices — mirroring exactly what a real write would have left behind —
  * makes the embed look like a camera someone has actually been shooting
  * with. Deliberately partial: only the fields the pro bar visibly renders
  * as a placeholder when unset (see CameraProBar.vue's `chips` computed).
@@ -32,13 +37,36 @@ const SEEDED_OPTIONS: ProtoObject = {
   white_balance: "WB_5000K",
   white_balance_value: 5000,
   gamma_mode: "FILTER_LEICA_NATURAL",
+  gimbal_options: { gimbal_mode: 2, gimbal_follow_speed: 2 },
+  record_resolution: "RES_3840_2160P30",
+  zoom_scale: 1,
+  af_mode: "AF_CONTINUOUS",
+  metering_mode: "METERING_MATRIX",
+};
+
+/** What a mode nobody has touched reports, so the demo has no "Unknown" in it. */
+const UNTOUCHED: ProtoObject = {
+  record_resolution: "RES_3840_2160P30",
+  pano_aspect: "PANO_ASPECT_360",
+  zoom_scale: 1,
 };
 
 export function createCommandChannel() {
-  const options: ProtoObject = {};
-  const perMode = new Map<string, ProtoObject>([[SEEDED_MODE, { ...SEEDED_OPTIONS }]]);
-  let recording = false;
+  const options: ProtoObject = {
+    lens_accessories_info: { lens_accessories_type: "LENS_STANDARD" },
+  };
+  let timelapse: ProtoObject = { lapseTime: 1000 };
+  const perMode = new Map<string, ProtoObject>([
+    [SEEDED_MODE, { ...SEEDED_OPTIONS }],
+    [
+      "FUNCTION_MODE_NORMAL_IMAGE",
+      { photo_resolution: "PHOTO_4_3", live_photo: { state: 1 }, zoom_scale: 1 },
+    ],
+  ]);
+  let gimbalOptions = SEEDED_OPTIONS.gimbal_options as ProtoObject;
+  let recording: "NORMAL_CAPTURE" | "TIMELAPSE_CAPTURE" | null = null;
   let recordingStartedAt = 0;
+  const gimbal = createMockGimbal();
 
   return async function command(code: number, body: Uint8Array): Promise<Uint8Array> {
     switch (code) {
@@ -59,8 +87,15 @@ export function createCommandChannel() {
         const request = decodeMessage(MSG.SetPhotographyOptions, body);
         const mode = String(request.function_mode ?? "unknown");
         const optionTypes = asStringArray(request.option_types);
-        const current = perMode.get(mode) ?? {};
-        Object.assign(current, (request.value as ProtoObject | undefined) ?? {});
+        const current = perMode.get(mode) ?? { ...UNTOUCHED };
+        const patch = (request.value as ProtoObject | undefined) ?? {};
+        // Gimbal options arrive one at a time, and the camera keeps the others
+        const gimbal = patch.gimbal_options as ProtoObject | undefined;
+        Object.assign(current, patch);
+        if (gimbal) {
+          gimbalOptions = { ...gimbalOptions, ...gimbal };
+          current.gimbal_options = gimbalOptions;
+        }
         perMode.set(mode, current);
         // The schema names this field `success_types`, not `option_types` —
         // writePhotographyOptions reads exactly that field to decide whether
@@ -73,18 +108,32 @@ export function createCommandChannel() {
         const request = decodeMessage(MSG.GetPhotographyOptions, body);
         const mode = String(request.function_mode ?? "unknown");
         return encodeMessage(MSG.GetPhotographyOptionsResp, {
-          value: perMode.get(mode) ?? {},
+          // What was asked for is how the app tells a zero from no answer
+          option_types: asStringArray(request.option_types),
+          value: perMode.get(mode) ?? { ...UNTOUCHED },
         });
       }
 
+      case CODE_START_TIMELAPSE:
       case CODE_START_CAPTURE:
-        recording = true;
+        recording = code === CODE_START_TIMELAPSE ? "TIMELAPSE_CAPTURE" : "NORMAL_CAPTURE";
         recordingStartedAt = Date.now();
         return new Uint8Array(0);
 
+      case CODE_STOP_TIMELAPSE:
       case CODE_STOP_CAPTURE:
-        recording = false;
+        recording = null;
         return new Uint8Array(0);
+
+      case CODE_GET_TIMELAPSE_OPTIONS:
+        return encodeMessage(MSG.GetTimelapseOptionsResp, { timelapse_options: timelapse });
+
+      case CODE_SET_TIMELAPSE_OPTIONS:
+        timelapse = decodeMessage(MSG.SetTimelapseOptions, body).timelapse_options as ProtoObject;
+        return new Uint8Array(0);
+
+      case CODE_GIMBAL_CONTROL:
+        return gimbal(body);
 
       case CODE_TAKE_PICTURE:
         return new Uint8Array(0);
@@ -92,7 +141,7 @@ export function createCommandChannel() {
       case CODE_GET_CURRENT_CAPTURE_STATUS:
         return encodeMessage(MSG.GetCurrentCaptureStatusResp, {
           status: {
-            state: recording ? "NORMAL_CAPTURE" : "NOT_CAPTURE",
+            state: recording ?? "NOT_CAPTURE",
             capture_time: recording ? Math.floor((Date.now() - recordingStartedAt) / 1000) : 0,
           },
         });

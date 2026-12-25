@@ -77,15 +77,10 @@ export default defineNuxtPlugin(() => {
    * mount. Left alone, every embed opened "connected" via a preset still
    * renders gallery.vue's/camera.vue's "No camera connected" empty state.
    *
-   * `/demo` itself (the bare Connect screen) is deliberately excluded: its
-   * whole purpose is to demonstrate the connect flow, so it must keep
-   * showing a real, clickable Connect button rather than being connected
-   * out from under the reader. Every other `/demo/*` screen has no Connect
-   * button of its own — an embed pointed at one has no way to reach a
-   * connected state except this — so those auto-connect whenever the
-   * resolved preset seeds `connected: true` (the default for every preset
-   * currently defined; only a future disconnected-by-design preset would
-   * skip this).
+   * `/demo` itself is deliberately excluded: the camera page looks for the
+   * camera on its own there, so a reader sees it being found. Every other
+   * `/demo/*` screen connects here whenever the resolved preset seeds
+   * `connected: true` (the default for every preset currently defined).
    *
    * Ordering matters: `setCameraTransport` above must run first, since
    * `connect()` calls `getCameraTransport().available` — connecting before
@@ -95,11 +90,6 @@ export default defineNuxtPlugin(() => {
    * not awaited here: it self-guards on `isConnected`/`isBusy`, so firing it
    * and moving on is safe, and there's nothing after it in this function to
    * sequence against.
-   *
-   * No double-connect risk from a reader manually connecting afterwards:
-   * this only ever runs once per page load (guarded by `registered` above),
-   * and it never runs on `/demo`, the only route with a Connect button to
-   * click.
    */
   function connectIfSeededConnected(seed: Partial<MockState>): void {
     if (isBareConnectRoute() || !seed.connected) return;
