@@ -105,15 +105,21 @@ export default defineNuxtPlugin(() => {
     connectIfSeededConnected(seed);
   }
 
-  onNuxtReady(() => {
-    registerIfOnDemo();
-    if (registered) return;
-    const stop = watch(
-      () => route.path,
-      () => {
-        registerIfOnDemo();
-        if (registered) stop();
-      },
-    );
-  });
+  // The timeout matters: the app's 3D camera draws continuously, so on slow
+  // graphics the browser is never idle, and without a deadline the demo stays
+  // on "Desktop app required".
+  onNuxtReady(
+    () => {
+      registerIfOnDemo();
+      if (registered) return;
+      const stop = watch(
+        () => route.path,
+        () => {
+          registerIfOnDemo();
+          if (registered) stop();
+        },
+      );
+    },
+    { timeout: 1000 },
+  );
 });
