@@ -96,28 +96,30 @@ onMounted(() => {
         <span
           class="pointer-events-none absolute inset-x-0 text-center text-[13px] font-medium text-muted"
         >
-          Luna Ultra Desktop — simulated camera
+          <span class="hidden sm:inline">Luna Ultra Desktop — simulated camera</span>
+          <span class="sm:hidden">Simulated camera</span>
         </span>
+
+        <!--
+          In the title bar rather than floating over the app, where it covered
+          the camera controls. Only shown top-level: an embedded demo already
+          sits in a docs page, and this would navigate the iframe itself.
+        -->
+        <NuxtLink
+          to="/docs/install"
+          aria-label="Back to docs"
+          class="relative ml-auto flex items-center gap-1.5 rounded-md px-2 py-1 text-sm font-medium text-muted hover:bg-accented hover:text-default"
+        >
+          <UIcon name="i-lucide-arrow-left" class="size-4" />
+          <span class="hidden sm:inline">Back to docs</span>
+          <span class="sm:hidden">Docs</span>
+        </NuxtLink>
       </div>
 
       <div class="relative min-h-0 flex-1 [transform:translateZ(0)]">
         <AppShell>
           <slot />
         </AppShell>
-
-        <!--
-          Only ever shown top-level: inside an embedded iframe this would
-          both be redundant (the surrounding docs page is already right
-          there) and actively wrong (it would navigate the iframe itself out
-          from under the embed rather than doing anything useful).
-        -->
-        <NuxtLink
-          to="/docs/install"
-          class="pointer-events-auto fixed bottom-3 left-3 z-50 flex items-center gap-1.5 rounded-full bg-inverted/90 px-3 py-1.5 text-xs font-medium text-inverted shadow-lg backdrop-blur"
-        >
-          <UIcon name="i-lucide-arrow-left" class="size-3.5" />
-          Back to docs
-        </NuxtLink>
       </div>
     </div>
   </div>
