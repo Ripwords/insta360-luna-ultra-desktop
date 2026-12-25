@@ -5,6 +5,7 @@
 **Goal:** Fix the preview-stream bugs and add a Webcam mode that serves the camera's live preview as MPEG-TS on a fixed localhost URL that OBS plays, on macOS, Windows and Linux alike.
 
 **Architecture:**
+
 - Rust gets a session-independent `Relay`. A pump task feeds it from the camera session. The relay splits the H.265/H.264 elementary stream into access units, caches the current GOP, and broadcasts it to clients.
 - `LiveViewState` counts two consumers, `Viewfinder` and `Webcam`. It sends START when the first consumer arrives and STOP when the last one leaves.
 - The viewfinder endpoint serves raw Annex-B. The webcam endpoint (`127.0.0.1:49283/webcam.ts`) gives every client its own MPEG-TS muxer.
@@ -43,9 +44,11 @@
 ### Task 1: UCD2 framing survives any read split
 
 **Files:**
+
 - Modify: `src-tauri/src/luna.rs:193-247` (`drain_frames`) and its test module
 
 **Interfaces:**
+
 - Produces: no signature change. `drain_frames(&mut Vec<u8>) -> Vec<Frame>` keeps a trailing prefix of `UCD2_MAGIC` (up to 3 bytes) instead of clearing it.
 
 - [ ] **Step 1: Write the failing tests** in `luna.rs` `mod tests`:
@@ -59,9 +62,11 @@
 ### Task 2: Keepalive that trusts video, bounded writes, no evicting a newer session
 
 **Files:**
+
 - Modify: `src-tauri/src/luna.rs` (constants near line 51, `Session`, the `open_session` reader and keepalive)
 
 **Interfaces:**
+
 - Produces:
   - `const VIDEO_ALIVE_WINDOW: Duration = Duration::from_secs(12)`
   - `const WRITE_TIMEOUT: Duration = Duration::from_secs(3)`
@@ -84,10 +89,12 @@
 ### Task 3: Health detector staleness by revision
 
 **Files:**
+
 - Modify: `app/utils/cameraHealth.ts`
 - Test: `tests/cameraHealth.test.ts`
 
 **Interfaces:**
+
 - Produces: no API change. Internally, `let revision = 0`, incremented by `armCameraHealth` and `disarmCameraHealth`. `runProbe` captures it and bails out if it changed.
 
 - [ ] **Step 1: Write the failing test** `re-arming with the same callback discards a pending probe verdict`:
@@ -103,12 +110,14 @@
 ### Task 4: NAL parsing, access units and SPS dimensions (Rust)
 
 **Files:**
+
 - Create: `scripts/make-webcam-fixtures.sh`
 - Create: `src-tauri/tests/fixtures/` with `hevc-idr.h265`, `hevc-cra-aud.h265`, `hevc-slices.h265`, `hevc-switch.h265`, `h264-idr.h264`
 - Create: `src-tauri/src/webcam/mod.rs`, `src-tauri/src/webcam/nal.rs`
 - Modify: `src-tauri/src/lib.rs` (`mod webcam;`)
 
 **Interfaces:**
+
 - Produces (`webcam::nal`):
   - `pub enum Codec { H264, H265 }`
   - `pub struct AccessUnit { pub data: Vec<u8> /* Annex-B, 4-byte start codes */, pub keyframe: bool, pub params: Option<ParamSets>, pub pts90k: u64 }`
@@ -137,9 +146,11 @@
 ### Task 5: Relay with GOP cache and late-join bootstrap
 
 **Files:**
+
 - Create: `src-tauri/src/webcam/relay.rs`
 
 **Interfaces:**
+
 - Consumes: `AccessUnit`, `ParamSets`, `AccessUnitAssembler` (Task 4).
 - Produces:
   - `pub struct Relay` (held in an `Arc`), with `pub fn new() -> Arc<Relay>`
@@ -168,10 +179,12 @@
 ### Task 6: MPEG-TS muxer
 
 **Files:**
+
 - Create: `src-tauri/src/webcam/ts.rs`
 - Modify: `.github/workflows/ci.yml` (add `ffmpeg` to the `apt-get install` line of the `rust` job)
 
 **Interfaces:**
+
 - Consumes: `AccessUnit`, `Codec` (Task 4).
 - Produces:
   - `pub struct TsMuxer`, with `pub fn new(codec: Codec) -> Self`
@@ -202,10 +215,12 @@
 ### Task 7: Shared preview ownership and the viewfinder on the relay
 
 **Files:**
+
 - Modify: `src-tauri/src/liveview.rs` (rewrite the state; keep `build_start_live_stream_body` and its test)
 - Modify: `src-tauri/src/lib.rs` (managed state unchanged in name)
 
 **Interfaces:**
+
 - Consumes: `Relay` (Task 5), `same_session`/`Session::last_video` (Task 2).
 - Produces:
   - `#[derive(Clone, Copy, PartialEq, Eq, Hash)] pub enum Consumer { Viewfinder, Webcam }`
@@ -246,10 +261,12 @@
 ### Task 8: Webcam server, stall recovery and commands
 
 **Files:**
+
 - Create: `src-tauri/src/webcam/server.rs`, `src-tauri/src/webcam/stall.rs`
 - Modify: `src-tauri/src/webcam/mod.rs` (state and commands), `src-tauri/src/lib.rs` (manage `WebcamState`, register commands)
 
 **Interfaces:**
+
 - Consumes: `LiveViewState::acquire/release/relay`, `Consumer::Webcam` (Task 7); `TsMuxer` (Task 6); `hevc_dimensions` (Task 4).
 - Produces:
   - `pub const WEBCAM_PORT: u16 = 49283`
@@ -309,12 +326,14 @@
 ### Task 9: Transport methods and `useWebcam`
 
 **Files:**
+
 - Modify: `app/types/media.ts` (add `WebcamStatus`, `WebcamPhase`, matching Task 8's serde output)
 - Modify: `app/utils/transport.ts`, `app/utils/lunaClient.ts`, `tests/helpers/fakeTransport.ts`, `docs/site/app/mocks/mockClient.ts`
 - Create: `app/composables/useWebcam.ts`
 - Test: `tests/nuxt/useWebcam.test.ts`
 
 **Interfaces:**
+
 - Produces:
   - `CameraTransport.webcamStart(): Promise<WebcamStatus>`, `webcamStop(): Promise<void>`, `webcamStatus(): Promise<WebcamStatus>`. They are required; the docs mock returns a fixed `streaming` status at `http://127.0.0.1:49283/webcam.ts`, 1280×720 H.265.
   - `useWebcam()` returns `{ enabled: Ref<boolean>, status: Ref<WebcamStatus | null>, error: Ref<string | null>, blockedByDownloads: ComputedRef<boolean>, turnOn(): Promise<void>, turnOff(): Promise<void> }`.
@@ -342,12 +361,14 @@
 ### Task 10: UI — camera panel, gallery hold, status indicator
 
 **Files:**
+
 - Modify: `app/utils/cameraQueue.ts` (+ `tests/cameraQueue.test.ts`)
 - Create: `app/components/WebcamPanel.vue`
 - Modify: `app/pages/camera.vue`, `app/pages/gallery.vue`, `app/pages/downloads.vue`, `app/components/SelectionBar.vue`, `app/components/CameraStatusChip.vue`
 - Modify: `app/composables/useDownloads.ts` (defensive: `processNext` returns while held)
 
 **Interfaces:**
+
 - Consumes: `useWebcam` (Task 9).
 - Produces:
   - `setCameraQueueHeld(value: boolean): void` and `isCameraQueueHeld(): boolean` in `cameraQueue.ts`.
@@ -383,6 +404,7 @@
 ### Task 11: Manual and docs
 
 **Files:**
+
 - Create: `docs/site/content/docs/4.webcam.md` (the docs numbering has a gap at 4)
 - Modify: `README.md` (Features list), `docs/FEATURES.md` (Live view table: add "Webcam mode (OBS)"; change "Control-session H.264 stream" to "H.265/H.264"; fix the 1280×960 claim to "resolution follows the camera mode, read from the stream"; reword "releases the camera's single HTTP connection" to "releases the viewfinder's claim on the preview")
 - Modify: `docs/site/content/docs/3.using-the-app.md` (one paragraph linking to the webcam page)

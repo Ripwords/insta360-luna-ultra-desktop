@@ -184,8 +184,7 @@ restriction applies to **HTTP media traffic only**:
 - Allowed: the library listing (`GET_FILE_LIST`, on the control socket). That
   includes the refresh after a reconnect, so the library refills as it does
   today after a drop.
-- Paused: thumbnails, opening media and downloads, which all use HTTP on port
-  80. Thumbnails already cached keep showing.
+- Paused: thumbnails, opening media and downloads, which all use HTTP on port 80. Thumbnails already cached keep showing.
 - The gallery and downloads pages show a notice: "Webcam mode is on. The
   camera can't stream and transfer files at the same time. [Turn off webcam
   mode]".

@@ -7,23 +7,11 @@ useSeoMeta({
   // (siteName alone, no separator) stand for the homepage.
   description:
     "A desktop companion for the Insta360 Luna Ultra. Live viewfinder, camera control, gallery, and watermarked downloads on macOS, Windows and Linux.",
-  // A plain static asset, not `defineOgImageComponent()` — see the long
-  // comment on `ogImage` in `nuxt.config.ts` for why the satori/component
-  // route (`nuxt-og-image`'s intended, dynamic path) doesn't work in this
-  // install and had to be abandoned in favour of this.
-  //
-  // Written out fully-qualified rather than "/og.png": `nuxt-og-image`
-  // normally absolutizes any relative `og:image` itself (its
-  // `og-image-canonical-urls` server plugin), but that plugin is also
-  // affected by the same `@unhead/vue` v2/v3 duplicate-install conflict
-  // documented in `components/JsonLd.vue` and left "/og.png" unresolved in
-  // the generated HTML — confirmed by inspecting the output before this
-  // change. Hardcoding the full URL sidesteps that broken step entirely.
+  // A static file: the OG image generator is off (see `ogImage` in
+  // `nuxt.config.ts`). Link previews need an absolute URL.
   ogImage: "https://ripwords.github.io/insta360-luna-ultra-desktop/og.png",
 });
 
-// See `components/JsonLd.vue` for why this is hand-rolled rather than
-// `useSchemaOrg()`/`defineSoftwareApp()`.
 const softwareApp = {
   "@context": "https://schema.org",
   "@type": "SoftwareApplication",
