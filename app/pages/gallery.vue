@@ -8,7 +8,7 @@ import { setCameraQueuePaused } from "~/utils/cameraQueue";
 
 useHead({ title: "Gallery" });
 
-const { isConnected, loadingLibrary, refreshLibrary } = useCamera();
+const { isConnected, reconnecting, loadingLibrary, refreshLibrary } = useCamera();
 const {
   filter,
   storage,
@@ -24,6 +24,7 @@ const {
   clearSelection,
   deleteSelected,
 } = useGallery();
+useLibrarySync();
 const { enqueue } = useDownloads();
 const { enabled: webcamOn, turnOff: turnOffWebcam } = useWebcam();
 const { settings } = useWatermarkSettings();
@@ -217,16 +218,19 @@ defineShortcuts({
         v-if="!isConnected"
         class="flex h-full flex-col items-center justify-center gap-4 text-center"
       >
-        <span class="flex size-14 items-center justify-center rounded-2xl bg-muted">
-          <UIcon name="i-lucide-camera-off" class="size-7 text-dimmed" />
-        </span>
-        <div class="space-y-1">
-          <p class="font-medium text-highlighted">No camera connected</p>
-          <p class="max-w-xs text-sm text-muted">
-            Pair your Luna Ultra over Wi-Fi to browse its media library.
-          </p>
-        </div>
-        <UButton label="Go to Connect" icon="i-lucide-cable" to="/" />
+        <CameraReconnecting v-if="reconnecting" />
+        <template v-else>
+          <span class="flex size-14 items-center justify-center rounded-lg bg-muted">
+            <UIcon name="i-lucide-camera-off" class="size-7 text-dimmed" />
+          </span>
+          <div class="space-y-1">
+            <p class="font-medium text-highlighted">No camera connected</p>
+            <p class="max-w-xs text-sm text-muted">
+              Pair your Luna Ultra over Wi-Fi to browse its media library.
+            </p>
+          </div>
+          <UButton label="Connect camera" icon="i-lucide-cable" to="/camera" />
+        </template>
       </div>
 
       <div
@@ -255,7 +259,7 @@ defineShortcuts({
         v-else-if="groups.length === 0"
         class="flex h-full flex-col items-center justify-center gap-4 text-center"
       >
-        <span class="flex size-14 items-center justify-center rounded-2xl bg-muted">
+        <span class="flex size-14 items-center justify-center rounded-lg bg-muted">
           <UIcon name="i-lucide-image-off" class="size-7 text-dimmed" />
         </span>
         <div class="space-y-1">
