@@ -121,7 +121,7 @@ export default defineNuxtConfig({
   modules: ["@nuxt/content", "@nuxtjs/seo"],
 
   // The homepage ships its own `SoftwareApplication` graph through
-  // `app/components/JsonLd.vue`, so the bundled `nuxt-schema-org` module stays
+  // `app/pages/index.vue`, so the bundled `nuxt-schema-org` module stays
   // off: it would add a second `<script type="application/ld+json">` tag.
   schemaOrg: false,
 
