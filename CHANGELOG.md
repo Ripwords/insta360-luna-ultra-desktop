@@ -1,5 +1,35 @@
 # Changelog
 
+## v0.5.0...v0.6.0
+
+[compare changes](https://github.com/Ripwords/insta360-luna-ultra-desktop/compare/v0.5.0...v0.6.0)
+
+### 🚀 Enhancements
+
+- **camera:** Read lens, battery and capture state from the camera ([fa936c4](https://github.com/Ripwords/insta360-luna-ultra-desktop/commit/fa936c4))
+- **camera:** Focus with the right mouse button and track a subject ([ae66dc5](https://github.com/Ripwords/insta360-luna-ultra-desktop/commit/ae66dc5))
+- **gimbal:** Film point-to-point moves with a choice of motion curves ([60b3375](https://github.com/Ripwords/insta360-luna-ultra-desktop/commit/60b3375))
+- **camera:** Add composition guides over the viewfinder ([cc59315](https://github.com/Ripwords/insta360-luna-ultra-desktop/commit/cc59315))
+- **camera:** Sharpen the live preview on large and Retina windows ([fd76096](https://github.com/Ripwords/insta360-luna-ultra-desktop/commit/fd76096))
+- Let other apps and AI assistants control the camera ([b1d664e](https://github.com/Ripwords/insta360-luna-ultra-desktop/commit/b1d664e))
+- **settings:** Check for updates and tidy the settings page ([43588c2](https://github.com/Ripwords/insta360-luna-ultra-desktop/commit/43588c2))
+- **camera:** Connect and control the camera on one page ([0d61e10](https://github.com/Ripwords/insta360-luna-ultra-desktop/commit/0d61e10))
+
+### 🩹 Fixes
+
+- **gimbal:** Stop AirPods head tracking from crashing the app ([e3a6ad8](https://github.com/Ripwords/insta360-luna-ultra-desktop/commit/e3a6ad8))
+- **camera:** Update the zoom dial after clicking a zoom level ([569a9d9](https://github.com/Ripwords/insta360-luna-ultra-desktop/commit/569a9d9))
+- **gallery:** Show new shots without a manual refresh ([f67213c](https://github.com/Ripwords/insta360-luna-ultra-desktop/commit/f67213c))
+
+### 📖 Documentation
+
+- Cover the new camera controls and refresh the demo ([e201941](https://github.com/Ripwords/insta360-luna-ultra-desktop/commit/e201941))
+- **readme:** Lead with what the app does and show new screenshots ([1a8c59a](https://github.com/Ripwords/insta360-luna-ultra-desktop/commit/1a8c59a))
+
+### ❤️ Contributors
+
+- JJ <teohjjteoh@gmail.com>
+
 ## v0.4.0...master
 
 [compare changes](https://github.com/Ripwords/insta360-luna-ultra-desktop/compare/v0.4.0...master)

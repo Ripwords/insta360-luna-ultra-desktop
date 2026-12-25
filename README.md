@@ -3,10 +3,10 @@
 <p align="center"><strong>Frame the shot, steer your Insta360 Luna Ultra and hit record from your computer.</strong></p>
 
 <p align="center">
-  <a href="https://github.com/Ripwords/insta360-luna-ultra-desktop/releases/download/v0.5.0/Luna.Ultra.Desktop_0.5.0_aarch64.dmg"><img src="https://img.shields.io/badge/Mac-Apple%20Silicon-2463C2?style=for-the-badge&logo=apple&logoColor=white" alt="Download for Mac (Apple Silicon)" /></a>
-  <a href="https://github.com/Ripwords/insta360-luna-ultra-desktop/releases/download/v0.5.0/Luna.Ultra.Desktop_0.5.0_x64.dmg"><img src="https://img.shields.io/badge/Mac-Intel-2463C2?style=for-the-badge&logo=apple&logoColor=white" alt="Download for Mac (Intel)" /></a>
-  <a href="https://github.com/Ripwords/insta360-luna-ultra-desktop/releases/download/v0.5.0/Luna.Ultra.Desktop_0.5.0_x64-setup.exe"><img src="https://img.shields.io/badge/Download-Windows-2463C2?style=for-the-badge&logo=windows11&logoColor=white" alt="Download for Windows" /></a>
-  <a href="https://github.com/Ripwords/insta360-luna-ultra-desktop/releases/download/v0.5.0/Luna.Ultra.Desktop_0.5.0_amd64.AppImage"><img src="https://img.shields.io/badge/Download-Linux-2463C2?style=for-the-badge&logo=linux&logoColor=white" alt="Download for Linux" /></a>
+  <a href="https://github.com/Ripwords/insta360-luna-ultra-desktop/releases/download/v0.6.0/Luna.Ultra.Desktop_0.6.0_aarch64.dmg"><img src="https://img.shields.io/badge/Mac-Apple%20Silicon-2463C2?style=for-the-badge&logo=apple&logoColor=white" alt="Download for Mac (Apple Silicon)" /></a>
+  <a href="https://github.com/Ripwords/insta360-luna-ultra-desktop/releases/download/v0.6.0/Luna.Ultra.Desktop_0.6.0_x64.dmg"><img src="https://img.shields.io/badge/Mac-Intel-2463C2?style=for-the-badge&logo=apple&logoColor=white" alt="Download for Mac (Intel)" /></a>
+  <a href="https://github.com/Ripwords/insta360-luna-ultra-desktop/releases/download/v0.6.0/Luna.Ultra.Desktop_0.6.0_x64-setup.exe"><img src="https://img.shields.io/badge/Download-Windows-2463C2?style=for-the-badge&logo=windows11&logoColor=white" alt="Download for Windows" /></a>
+  <a href="https://github.com/Ripwords/insta360-luna-ultra-desktop/releases/download/v0.6.0/Luna.Ultra.Desktop_0.6.0_amd64.AppImage"><img src="https://img.shields.io/badge/Download-Linux-2463C2?style=for-the-badge&logo=linux&logoColor=white" alt="Download for Linux" /></a>
 </p>
 
 <p align="center">
