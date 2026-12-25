@@ -22,6 +22,12 @@ const softwareApp = {
   url: "https://ripwords.github.io/insta360-luna-ultra-desktop",
 };
 
+// The structured data is written out by hand because the `nuxt-schema-org`
+// module is off (see `schemaOrg` in `nuxt.config.ts`).
+useHead({
+  script: [{ type: "application/ld+json", innerHTML: JSON.stringify(softwareApp) }],
+});
+
 /**
  * The demo section sits below the fold on a normal viewport, but the
  * iframe's own `loading="lazy"` alone isn't tight enough to prove that:
@@ -84,5 +90,4 @@ onMounted(() => {
       <LazyDemo v-if="showDemo" screen="gallery" preset="selection" />
     </div>
   </UPageSection>
-  <JsonLd :data="softwareApp" />
 </template>
