@@ -46,7 +46,7 @@
     "@vue/test-utils": "^2.6.0",
     "changelogen": "^0.6.2",
     "esbuild": "0.28.2",
-    "happy-dom": "^20.14.6",
+    "happy-dom": "^21.0.4",
     "lint-staged": "^17.7.1",
     "oxfmt": "^0.60.0",
     "oxlint": "^1.99.0",
