@@ -22,6 +22,8 @@ let lastSample = 0;
 let silence: ReturnType<typeof setInterval> | null = null;
 /** Re-zero on the next sample rather than at a pose we have not seen yet. */
 let zeroPending = false;
+/** Which start is the current one. Whatever an older one still delivers is ignored. */
+let run = 0;
 
 export function useHeadTracking() {
   const gimbal = useGimbal();
@@ -44,7 +46,14 @@ export function useHeadTracking() {
     const now = performance.now();
     const seconds = lastSample ? (now - lastSample) / 1000 : 0;
     lastSample = now;
-    if (state.value !== "tracking") state.value = "tracking";
+    if (state.value === "starting") return;
+    state.value = "tracking";
+    // The gimbal is on its way somewhere else, so where the head points now
+    // says nothing about where it will end up
+    if (gimbal.acting.value) {
+      zeroPending = true;
+      return;
+    }
     if (zeroPending) {
       zeroPending = false;
       follower.zero(pose);
@@ -62,34 +71,53 @@ export function useHeadTracking() {
       error.value = "Start the preview first: the gimbal only moves while it runs.";
       return;
     }
+    const mine = ++run;
+    const stale = () => run !== mine;
     state.value = "starting";
     try {
+      const claimed = await gimbal.claim("head");
+      if (stale()) {
+        if (!on.value) gimbal.yieldOwner("head");
+        return;
+      }
+      if (!claimed) throw new Error("Tracking did not stop, so head control stayed off.");
       follower = new HeadFollower();
       zeroPending = true;
       lastSample = 0;
-      unlisten = await headTrackingClient.onPose(onPose);
+      const off = await headTrackingClient.onPose((pose) => {
+        if (!stale()) onPose(pose);
+      });
+      if (stale()) return off();
+      unlisten = off;
       const status = await headTrackingClient.start();
+      if (stale()) {
+        // It was switched off while macOS was still asking for permission
+        if (!on.value) await headTrackingClient.stop().catch(() => {});
+        return;
+      }
       if (status.authorization === "denied" || status.authorization === "restricted") {
         throw new Error(
           "Motion access is off. Allow Luna Ultra Desktop in System Settings › Privacy & Security › Motion & Fitness.",
         );
       }
       await gimbal.recenter();
-      if (state.value === "starting") state.value = "waiting";
+      if (stale()) return;
+      state.value = "waiting";
       silence = setInterval(() => {
-        if (state.value === "off") return;
         if (performance.now() - lastSample > HEAD_SILENCE_MS) {
           state.value = "waiting";
           gimbal.release();
         }
       }, 500);
     } catch (cause) {
+      if (stale()) return;
       error.value = errorMessage(cause, "Head tracking could not start");
       await stop();
     }
   }
 
   async function stop() {
+    run++;
     state.value = "off";
     if (silence) clearInterval(silence);
     silence = null;
@@ -97,6 +125,7 @@ export function useHeadTracking() {
     unlisten = null;
     follower = null;
     gimbal.release();
+    gimbal.yieldOwner("head");
     try {
       await headTrackingClient.stop();
     } catch {
@@ -104,10 +133,14 @@ export function useHeadTracking() {
     }
   }
 
+  gimbal.registerOwner("head", async () => {
+    await stop();
+    return true;
+  });
+
   /** Straight ahead is wherever the head points now, and the gimbal returns to centre. */
   async function recenter() {
     zeroPending = true;
-    gimbal.release();
     await gimbal.recenter();
   }
 

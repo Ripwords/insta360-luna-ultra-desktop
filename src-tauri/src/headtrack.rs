@@ -11,6 +11,11 @@
 //! `NSMotionUsageDescription` in Info.plist. Headphones in "hands-free" mode,
 //! because they are also the selected microphone, send no motion at all; the
 //! frontend says so when samples do not arrive.
+//!
+//! macOS reads that wording from the app it holds responsible for us. Started
+//! from a terminal, as `tauri dev` is, that is the terminal, and when it has no
+//! such wording macOS kills this process instead of asking. So that is checked
+//! before the first start.
 
 use serde::Serialize;
 use tauri::{AppHandle, Runtime};
@@ -50,6 +55,18 @@ pub(crate) fn authorization_name(raw: isize) -> &'static str {
     }
 }
 
+/// The innermost app bundle an executable sits in.
+#[cfg(any(target_os = "macos", test))]
+fn enclosing_app(executable: &std::path::Path) -> Option<&std::path::Path> {
+    executable
+        .ancestors()
+        .find(|path| path.extension().is_some_and(|extension| extension == "app"))
+}
+
+#[cfg(target_os = "macos")]
+const CANNOT_ASK: &str = "Head tracking is not available in this local development run. Open the \
+                          installed app to use it.";
+
 const RADIANS_TO_DEGREES: f64 = 180.0 / std::f64::consts::PI;
 
 pub(crate) fn pose_from_radians(yaw: f64, pitch: f64, roll: f64) -> HeadPose {
@@ -62,11 +79,17 @@ pub(crate) fn pose_from_radians(yaw: f64, pitch: f64, roll: f64) -> HeadPose {
 
 #[cfg(target_os = "macos")]
 mod platform {
-    use super::{authorization_name, pose_from_radians, HeadTrackingStatus, POSE_EVENT};
+    use super::{
+        authorization_name, enclosing_app, pose_from_radians, HeadTrackingStatus, CANNOT_ASK,
+        POSE_EVENT,
+    };
     use block2::RcBlock;
     use objc2::rc::Retained;
-    use objc2_core_motion::{CMDeviceMotion, CMHeadphoneMotionManager};
-    use objc2_foundation::{NSError, NSOperationQueue};
+    use objc2_core_motion::{CMAuthorizationStatus, CMDeviceMotion, CMHeadphoneMotionManager};
+    use objc2_foundation::{NSBundle, NSError, NSOperationQueue, NSString};
+    use std::ffi::{c_char, c_int, c_void, CStr, OsStr};
+    use std::os::unix::ffi::OsStrExt;
+    use std::path::PathBuf;
     use std::sync::Mutex;
     use tauri::{AppHandle, Emitter, Runtime};
 
@@ -81,6 +104,54 @@ mod platform {
     unsafe impl Send for Running {}
 
     static RUNNING: Mutex<Option<Running>> = Mutex::new(None);
+
+    extern "C" {
+        fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
+        fn proc_pidpath(pid: c_int, buffer: *mut c_void, size: u32) -> c_int;
+    }
+
+    /// `RTLD_DEFAULT` on macOS.
+    const ANY_LIBRARY: *mut c_void = -2isize as *mut c_void;
+    /// `PROC_PIDPATHINFO_MAXSIZE`.
+    const PATH_MAX_BYTES: usize = 4096;
+
+    /// The executable macOS holds responsible for this process, when that is
+    /// another one. `None` too when macOS does not say.
+    fn responsible_executable() -> Option<PathBuf> {
+        const NAME: &CStr = c"responsibility_get_pid_responsible_for_pid";
+        // SAFETY: the name is NUL-terminated. The function is not in the public
+        // headers, hence the lookup; it takes a pid and returns one.
+        let pid = unsafe {
+            let found = dlsym(ANY_LIBRARY, NAME.as_ptr());
+            if found.is_null() {
+                return None;
+            }
+            let responsible_for: extern "C" fn(c_int) -> c_int = std::mem::transmute(found);
+            responsible_for(std::process::id() as c_int)
+        };
+        if pid <= 0 || pid as u32 == std::process::id() {
+            return None;
+        }
+        let mut path = [0u8; PATH_MAX_BYTES];
+        // SAFETY: the buffer is as long as the size passed with it.
+        let length = unsafe { proc_pidpath(pid, path.as_mut_ptr().cast(), PATH_MAX_BYTES as u32) };
+        let path = path.get(..usize::try_from(length).ok()?)?;
+        (!path.is_empty()).then(|| PathBuf::from(OsStr::from_bytes(path)))
+    }
+
+    /// Whether macOS would kill us for asking for Motion access, because the app
+    /// that started us does not explain why it wants it.
+    fn launcher_cannot_ask() -> bool {
+        let Some(executable) = responsible_executable() else {
+            return false;
+        };
+        let app = enclosing_app(&executable).unwrap_or(&executable);
+        NSBundle::bundleWithPath(&NSString::from_str(&app.to_string_lossy()))
+            .and_then(|bundle| {
+                bundle.objectForInfoDictionaryKey(&NSString::from_str("NSMotionUsageDescription"))
+            })
+            .is_none()
+    }
 
     fn authorization() -> String {
         let raw = unsafe { CMHeadphoneMotionManager::authorizationStatus() };
@@ -99,6 +170,11 @@ mod platform {
     pub fn start<R: Runtime>(app: AppHandle<R>) -> Result<HeadTrackingStatus, String> {
         let mut running = RUNNING.lock().unwrap();
         if running.is_none() {
+            let undecided = unsafe { CMHeadphoneMotionManager::authorizationStatus() }
+                == CMAuthorizationStatus::NotDetermined;
+            if undecided && launcher_cannot_ask() {
+                return Err(CANNOT_ASK.into());
+            }
             let manager = unsafe { CMHeadphoneMotionManager::new() };
             if !unsafe { manager.isDeviceMotionAvailable() } {
                 return Err("This Mac does not support headphone motion.".into());
@@ -202,6 +278,18 @@ mod tests {
         assert_eq!(authorization_name(2), "denied");
         assert_eq!(authorization_name(3), "authorized");
         assert_eq!(authorization_name(42), "unknown");
+    }
+
+    #[test]
+    fn finds_the_app_an_executable_belongs_to() {
+        use std::path::Path;
+        assert_eq!(
+            enclosing_app(Path::new(
+                "/A/Outer.app/Helpers/My Term.app/Contents/MacOS/term"
+            )),
+            Some(Path::new("/A/Outer.app/Helpers/My Term.app"))
+        );
+        assert_eq!(enclosing_app(Path::new("/usr/sbin/sshd")), None);
     }
 
     #[test]
