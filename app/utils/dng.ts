@@ -32,10 +32,8 @@ export function findEmbeddedJpegs(buffer: ArrayBuffer): EmbeddedJpeg[] {
 
   const order = view.getUint16(0, false);
   let little: boolean;
-  if (order === 0x4949)
-    little = true; // "II"
-  else if (order === 0x4d4d)
-    little = false; // "MM"
+  if (order === 0x4949) little = true; // "II"
+  else if (order === 0x4d4d) little = false; // "MM"
   else return [];
 
   if (view.getUint16(2, little) !== 42) return [];

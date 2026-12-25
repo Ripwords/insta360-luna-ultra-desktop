@@ -956,13 +956,13 @@ git commit -m "feat(demo): embed live demos inline in the documentation"
 
 **This task spends a second, deliberate `app/` change.** The original budget allowed one (Task 1's `AppShell`). This is an explicit, recorded exception, granted because three separate user-visible defects share one root cause and none can be fixed from `docs/site`:
 
-| Asset | Hardcoded at | Symptom |
-| --- | --- | --- |
-| Camera scan | `app/components/LunaModel.vue:10` | 404 → the 3D showpiece renders a **procedural placeholder, not the Luna Ultra** |
-| glTF fallback | `app/components/LunaModel.vue:147` | 404 → no second chance at the real model |
-| Watermark PNG | `app/utils/watermark.ts:23` | 404, swallowed silently → **downloads are not watermarked** |
+| Asset         | Hardcoded at                       | Symptom                                                                         |
+| ------------- | ---------------------------------- | ------------------------------------------------------------------------------- |
+| Camera scan   | `app/components/LunaModel.vue:10`  | 404 → the 3D showpiece renders a **procedural placeholder, not the Luna Ultra** |
+| glTF fallback | `app/components/LunaModel.vue:147` | 404 → no second chance at the real model                                        |
+| Watermark PNG | `app/utils/watermark.ts:23`        | 404, swallowed silently → **downloads are not watermarked**                     |
 
-Each is a root-absolute URL (`/Insta360+…`), which resolves at the *origin* root and therefore breaks under any non-root base path. This is a latent correctness bug in the app itself, not docs-specific behaviour: the fix makes the app respect its own configured base URL, and adds no docs-site concepts to `app/`. The desktop app is `baseURL: "/"`, so its behaviour is unchanged.
+Each is a root-absolute URL (`/Insta360+…`), which resolves at the _origin_ root and therefore breaks under any non-root base path. This is a latent correctness bug in the app itself, not docs-specific behaviour: the fix makes the app respect its own configured base URL, and adds no docs-site concepts to `app/`. The desktop app is `baseURL: "/"`, so its behaviour is unchanged.
 
 - [ ] **Step 1: Make the three asset URLs base-aware**
 

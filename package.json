@@ -48,7 +48,7 @@
     "esbuild": "0.28.2",
     "happy-dom": "^21.0.4",
     "lint-staged": "^17.7.1",
-    "oxfmt": "^0.60.0",
+    "oxfmt": "^0.84.0",
     "oxlint": "^1.99.0",
     "typescript": "^6.0.3",
     "vitest": "^5.1.2",

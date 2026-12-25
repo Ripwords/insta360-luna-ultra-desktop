@@ -311,11 +311,11 @@ describe("the pro bar", () => {
   it("opens the shutter list near twice the frame rate while it is on Auto", async () => {
     camera();
     const bar = await show(CameraProBar);
-    const top = vi
-      .spyOn(HTMLElement.prototype, "offsetTop", "get")
-      .mockImplementation(function (this: HTMLElement) {
-        return [...(this.parentElement?.children ?? [])].indexOf(this) * 32;
-      });
+    const top = vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return [...(this.parentElement?.children ?? [])].indexOf(this) * 32;
+    });
     await openGroup(bar, "Exposure");
     top.mockRestore();
     const shown = inList("Shutter speed")[list("Shutter speed")!.scrollTop / 32];
