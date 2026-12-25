@@ -1,7 +1,9 @@
 mod headtrack;
 mod liveview;
+mod local_control;
 mod local_http;
 mod luna;
+mod mcp;
 mod webcam;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -14,6 +16,7 @@ pub fn run() {
     .manage(luna::LunaState::default())
     .manage(liveview::LiveViewState::default())
     .manage(webcam::WebcamState::default())
+    .manage(local_control::LocalControlState::default())
     .invoke_handler(tauri::generate_handler![
       luna::luna_connect,
       luna::luna_disconnect,
@@ -30,6 +33,10 @@ pub fn run() {
       headtrack::luna_headtrack_start,
       headtrack::luna_headtrack_stop,
       headtrack::luna_headtrack_status,
+      local_control::luna_local_control_start,
+      local_control::luna_local_control_stop,
+      local_control::luna_local_control_status,
+      local_control::luna_local_control_answer,
     ])
     .setup(|app| {
       // Auto-updater (desktop only)
@@ -52,7 +59,11 @@ pub fn run() {
         // Without this the camera keeps streaming after the app has gone.
         let webcam = app.state::<webcam::WebcamState>();
         let live = app.state::<liveview::LiveViewState>();
-        tauri::async_runtime::block_on(webcam::shutdown(&webcam, &live));
+        let control = app.state::<local_control::LocalControlState>();
+        tauri::async_runtime::block_on(async {
+          local_control::shutdown(&control).await;
+          webcam::shutdown(&webcam, &live).await;
+        });
         headtrack::shutdown();
       }
     });

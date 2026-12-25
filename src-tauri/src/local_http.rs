@@ -1,6 +1,7 @@
-//! The request side of the localhost stream servers (viewfinder and webcam).
+//! The request side of the localhost servers (viewfinder, webcam and local
+//! control).
 //!
-//! Both bind 127.0.0.1 only, but a web page could still reach them through
+//! All bind 127.0.0.1 only, but a web page could still reach them through
 //! DNS rebinding: its own hostname re-pointed at 127.0.0.1. Such a request
 //! carries the page's hostname in `Host`, so only requests naming the
 //! loopback address or `localhost`, with the server's own port, are served.
@@ -12,8 +13,10 @@ use tokio::net::TcpStream;
 
 /// A client must send its whole request head within this long.
 pub(crate) const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
+/// Longest body read. Everything asked of these servers fits many times over.
+pub(crate) const MAX_BODY: usize = 64 * 1024;
 /// Longest request head read; anything longer is not a request we serve.
-const MAX_REQUEST: usize = 8 * 1024;
+pub(crate) const MAX_REQUEST: usize = 8 * 1024;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Request {
@@ -26,70 +29,167 @@ pub(crate) enum Request {
     Invalid,
 }
 
+/// Why no request head arrived.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum HeadError {
+    /// The client closed, or the socket failed.
+    Closed,
+    TimedOut,
+    TooLong,
+}
+
+/// Reads up to the blank line that ends the head, giving up after `limit`.
+/// Returns everything read, which may run into the body.
+pub(crate) async fn read_head(
+    socket: &mut TcpStream,
+    limit: Duration,
+) -> Result<Vec<u8>, HeadError> {
+    let mut head = Vec::new();
+    let mut chunk = [0u8; 1024];
+    let read = async {
+        while head_len(&head).is_none() {
+            let n = socket.read(&mut chunk).await.unwrap_or(0);
+            if n == 0 {
+                return Err(HeadError::Closed);
+            }
+            if head.len() + n > MAX_REQUEST {
+                return Err(HeadError::TooLong);
+            }
+            head.extend_from_slice(&chunk[..n]);
+        }
+        Ok(())
+    };
+    match tokio::time::timeout(limit, read).await {
+        Ok(result) => result.map(|()| head),
+        Err(_) => Err(HeadError::TimedOut),
+    }
+}
+
+/// Why no request body arrived.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum BodyError {
+    /// The client closed, or the socket failed.
+    Closed,
+    TimedOut,
+    TooLong,
+    /// Sent in chunks, without saying how long it is.
+    NoLength,
+    /// A length that is not one number.
+    BadLength,
+}
+
+/// Reads the body that follows `head`, giving up after `limit`. `already` is
+/// what `read_head` returned past the head.
+pub(crate) async fn read_body(
+    socket: &mut TcpStream,
+    head: &Head<'_>,
+    already: &[u8],
+    limit: Duration,
+) -> Result<Vec<u8>, BodyError> {
+    if head.header("transfer-encoding").next().is_some() {
+        return Err(BodyError::NoLength);
+    }
+    let mut lengths = head.header("content-length");
+    let length = match (lengths.next(), lengths.next()) {
+        (None, _) => return Ok(Vec::new()),
+        (Some(length), None) if length.bytes().all(|b| b.is_ascii_digit()) => length,
+        _ => return Err(BodyError::BadLength),
+    };
+    if length.is_empty() {
+        return Err(BodyError::BadLength);
+    }
+    // All digits, so failing to parse means it is too big for a usize
+    let length = length.parse().unwrap_or(usize::MAX);
+    if length > MAX_BODY {
+        return Err(BodyError::TooLong);
+    }
+    let mut body = already[..already.len().min(length)].to_vec();
+    let start = body.len();
+    body.resize(length, 0);
+    match tokio::time::timeout(limit, socket.read_exact(&mut body[start..])).await {
+        Ok(Ok(_)) => Ok(body),
+        Ok(Err(_)) => Err(BodyError::Closed),
+        Err(_) => Err(BodyError::TimedOut),
+    }
+}
+
+/// Length of the head, blank line included, once all of it is there.
+pub(crate) fn head_len(bytes: &[u8]) -> Option<usize> {
+    let end = bytes.windows(4).position(|w| w == b"\r\n\r\n")?;
+    Some(end + 4)
+}
+
+/// A parsed request head.
+pub(crate) struct Head<'a> {
+    pub method: &'a str,
+    /// The target, query and fragment stripped.
+    pub path: &'a str,
+    headers: Vec<(&'a str, &'a str)>,
+}
+
+impl<'a> Head<'a> {
+    pub fn parse(bytes: &'a [u8]) -> Option<Self> {
+        let head = std::str::from_utf8(&bytes[..head_len(bytes)?]).ok()?;
+        let mut lines = head.split("\r\n");
+        let mut request_line = lines.next()?.split(' ');
+        let (method, target, _version) = (
+            request_line.next()?,
+            request_line.next()?,
+            request_line.next()?,
+        );
+        Some(Head {
+            method,
+            path: target.split(['?', '#']).next().unwrap_or_default(),
+            headers: lines
+                .filter_map(|line| line.split_once(':'))
+                .map(|(name, value)| (name.trim(), value.trim()))
+                .collect(),
+        })
+    }
+
+    /// Every value sent for a header, however often it was repeated.
+    pub fn header<'s>(&'s self, name: &'s str) -> impl Iterator<Item = &'a str> + 's {
+        self.headers
+            .iter()
+            .filter(move |(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| *value)
+    }
+
+    /// Whether exactly one `Host` was sent, naming the loopback address or
+    /// `localhost` with our own port.
+    pub fn names_us(&self, port: u16) -> bool {
+        let mut hosts = self.header("host");
+        let (Some(host), None) = (hosts.next(), hosts.next()) else {
+            return false;
+        };
+        host.rsplit_once(':').is_some_and(|(name, host_port)| {
+            (name == "127.0.0.1" || name.eq_ignore_ascii_case("localhost"))
+                && host_port == port.to_string()
+        })
+    }
+}
+
 /// Reads and checks one request head, giving up after `limit`.
 pub(crate) async fn read_request(socket: &mut TcpStream, limit: Duration) -> Request {
     let Ok(port) = socket.local_addr().map(|addr| addr.port()) else {
         return Request::Invalid;
     };
-    let mut head = Vec::new();
-    let mut chunk = [0u8; 1024];
-    let read = async {
-        while !head.windows(4).any(|w| w == b"\r\n\r\n") {
-            let n = socket.read(&mut chunk).await.ok()?;
-            if n == 0 || head.len() + n > MAX_REQUEST {
-                return None;
-            }
-            head.extend_from_slice(&chunk[..n]);
-        }
-        Some(())
-    };
-    match tokio::time::timeout(limit, read).await {
-        Ok(Some(())) => parse(&head, port),
-        _ => Request::Invalid,
+    match read_head(socket, limit).await {
+        Ok(bytes) => parse(&bytes, port),
+        Err(_) => Request::Invalid,
     }
 }
 
-fn parse(head: &[u8], port: u16) -> Request {
-    let Ok(head) = std::str::from_utf8(head) else {
+fn parse(bytes: &[u8], port: u16) -> Request {
+    let Some(head) = Head::parse(bytes).filter(|head| head.method == "GET") else {
         return Request::Invalid;
     };
-    let head = head.split("\r\n\r\n").next().unwrap_or_default();
-    let mut lines = head.split("\r\n");
-    let mut request_line = lines.next().unwrap_or_default().split(' ');
-    let (Some("GET"), Some(target), Some(_version)) = (
-        request_line.next(),
-        request_line.next(),
-        request_line.next(),
-    ) else {
-        return Request::Invalid;
-    };
-    let mut hosts = lines.filter_map(|line| {
-        let (name, value) = line.split_once(':')?;
-        name.trim()
-            .eq_ignore_ascii_case("host")
-            .then(|| value.trim())
-    });
-    let ours = |host: &str| {
-        let Some((name, host_port)) = host.rsplit_once(':') else {
-            return false;
-        };
-        (name == "127.0.0.1" || name.eq_ignore_ascii_case("localhost"))
-            && host_port == port.to_string()
-    };
-    let mut origins = head.split("\r\n").skip(1).filter_map(|line| {
-        let (name, value) = line.split_once(':')?;
-        name.trim()
-            .eq_ignore_ascii_case("origin")
-            .then(|| value.trim().to_string())
-    });
-    let origin = origins.next().filter(|_| origins.next().is_none());
-    match (hosts.next(), hosts.next()) {
-        (Some(host), None) if ours(host) => {
-            let path = target.split(['?', '#']).next().unwrap_or_default();
-            Request::Get(path.to_string(), origin)
-        }
-        _ => Request::WrongHost,
+    if !head.names_us(port) {
+        return Request::WrongHost;
     }
+    let mut origins = head.header("origin");
+    let origin = origins.next().filter(|_| origins.next().is_none());
+    Request::Get(head.path.to_string(), origin.map(str::to_string))
 }
 
 /// A complete, body-less response that closes the connection.
